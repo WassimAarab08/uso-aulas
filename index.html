@@ -228,7 +228,7 @@ select.in.C{color:var(--c-ink);font-weight:600} select.in.P{color:var(--p-ink);f
 .method b{color:var(--ink)}
 .bigdonut{display:flex;align-items:center;gap:18px}
 .bigdonut svg{width:110px;height:110px;transform:rotate(-90deg)}
-@media (max-width:1180px){.main{grid-template-columns:1fr}.panel{border-left:0;border-top:1px solid var(--line)}body{overflow:auto}.main,.left{overflow:visible}.kpis{grid-template-columns:1fr 1fr}.floors{margin:0}.brand{min-width:0}}
+@media (max-width:1180px){.main{grid-template-columns:1fr;flex:none;display:block}.left{display:block}.left>*+*{margin-top:16px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.top{height:auto;padding:10px 14px;flex-wrap:wrap;gap:10px}.panel{border-left:0;border-top:1px solid var(--line)}body{overflow:auto}.main,.left{overflow:visible}.kpis{grid-template-columns:1fr 1fr}.floors{margin:0}.brand{min-width:0}}
 
 :root[data-theme=dark]{color-scheme:dark;
   --ink:#E6EAF0; --ink2:#C3CBD7; --muted:#97A3B6; --faint:#6B7789; --line:#2A3342; --line2:#222A36; --bg:#0E131A; --surface:#161C25; --surface2:#1B2230; --dot:#283141;
