@@ -1,0 +1,1054 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Uso de aulas · Concertado y privado</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js"></script>
+<meta name="claude:search" content="Plano interactivo del colegio en 2D y 3D para repartir la superficie de cada aula y zona entre uso concertado y privado. Se asignan grupos, horas y régimen a cada aula y la página calcula los metros cuadrados y porcentajes de cada uso. Exporta un Excel con el resumen para el contable.">
+<style>
+html{color-scheme:light}
+:root{
+  --surface2:#FAFBFC; --dot:#E3E6EB;
+  --c:#2F62E8; --c-fill:rgba(47,98,232,.50); --c-soft:#EAF0FE; --c-ink:#1C46B8;
+  --p:#EE9A1A; --p-fill:rgba(238,154,26,.55); --p-soft:#FDF1DE; --p-ink:#9A5A00;
+  --ink:#111827; --ink2:#374151; --muted:#6B7280; --faint:#9CA3AF;
+  --line:#E5E7EB; --line2:#EEF0F3; --bg:#F4F5F7; --surface:#fff;
+  --font: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --shadow: 0 1px 2px rgba(17,24,39,.05), 0 8px 24px rgba(17,24,39,.06);
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:14px/1.45 var(--font);color:var(--ink);background:var(--bg);display:flex;flex-direction:column;overflow:hidden;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--c);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}
+
+/* ---------- top bar ---------- */
+.top{height:64px;flex-shrink:0;display:flex;align-items:center;gap:24px;padding:0 20px;background:var(--surface);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:12px;min-width:250px}
+.logo{width:36px;height:36px;border-radius:10px;background:conic-gradient(var(--c) 0 60%, var(--p) 60% 100%);position:relative}
+.logo::after{content:"";position:absolute;inset:9px;border-radius:50%;background:var(--surface)}
+.brand b{display:block;font-size:15px;letter-spacing:-.01em}
+.brand span{font-size:12.5px;color:var(--muted)}
+.floors{display:flex;gap:2px;background:var(--bg);padding:3px;border-radius:12px;margin:0 auto}
+.floors button{border:0;background:none;padding:7px 16px;border-radius:9px;font-weight:600;color:var(--muted);font-size:13.5px}
+.floors button:hover{color:var(--ink)}
+.floors button[aria-selected=true]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(17,24,39,.12)}
+.top-actions{display:flex;gap:8px;align-items:center;min-width:250px;justify-content:flex-end}
+.btn{height:38px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--surface);display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:13.5px;white-space:nowrap}
+.btn:hover{background:var(--surface2)}
+.btn.primary{background:var(--ink);border-color:var(--ink);color:var(--surface)}
+.btn.primary:hover{opacity:.9}
+.btn svg{width:17px;height:17px;flex-shrink:0}
+.icon-btn{width:38px;padding:0;justify-content:center}
+.menu{position:relative}
+.menu-pop{position:absolute;right:0;top:44px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 16px 40px rgba(17,24,39,.16);padding:6px;min-width:230px;z-index:50;display:none}
+.menu-pop.open{display:block}
+.menu-pop button{display:block;width:100%;text-align:left;border:0;background:none;padding:9px 12px;border-radius:8px;font-size:13.5px}
+.menu-pop button:hover{background:var(--bg)}
+.menu-pop .danger{color:#B42318}
+
+/* ---------- layout ---------- */
+.main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 400px}
+.left{min-height:0;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:16px}
+.panel{min-height:0;overflow:auto;background:var(--surface);border-left:1px solid var(--line)}
+
+/* ---------- KPI strip ---------- */
+.kpis{flex-shrink:0;display:grid;grid-template-columns:auto 1fr 1fr 1fr auto;gap:0;background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.kpi{padding:14px 20px;border-left:1px solid var(--line2);display:flex;flex-direction:column;justify-content:center;min-width:0}
+.kpi:first-child{border-left:0}
+.kpi .lbl{font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:7px}
+.kpi .val{font-size:22px;font-weight:700;letter-spacing:-.02em;margin-top:2px;white-space:nowrap}
+.kpi .val small{font-size:14px;font-weight:600;color:var(--muted);margin-left:6px}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex-shrink:0}
+.donut{display:flex;align-items:center;gap:14px}
+.donut svg{width:58px;height:58px;transform:rotate(-90deg)}
+.donut .big{font-size:22px;font-weight:700;letter-spacing:-.02em}
+.kpi.warn .val{color:#B45309}
+
+/* ---------- plan ---------- */
+.stagecard{flex-shrink:0;position:relative;height:clamp(460px, calc(100vh - 230px), 900px);background:
+  radial-gradient(circle at 1px 1px, var(--dot) 1px, transparent 0) 0 0/22px 22px, var(--surface2);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.viewport{position:absolute;inset:0;overflow:hidden;cursor:grab;touch-action:none}
+.viewport.dragging{cursor:grabbing}
+.world{position:absolute;left:0;top:0;transform-origin:0 0;transform-style:preserve-3d;will-change:transform}
+.sheet{position:absolute;overflow:hidden;background:var(--surface);transform-style:flat;border-radius:6px}
+.is3d .sheet{box-shadow:0 0 0 1px rgba(17,24,39,.06), 30px 40px 60px rgba(17,24,39,.16)}
+.is2d .sheet{box-shadow:0 0 0 1px rgba(17,24,39,.05), 0 10px 30px rgba(17,24,39,.07)}
+.sheet img{position:absolute;left:0;top:0;pointer-events:none;user-select:none;-webkit-user-drag:none;image-rendering:auto}
+.fills{position:absolute;left:0;top:0;mix-blend-mode:multiply}
+.room{position:absolute;border-radius:2px;transition:opacity .15s, box-shadow .15s}
+.room.hov{box-shadow:inset 0 0 0 3px rgba(17,24,39,.55)}
+.room.sel{box-shadow:inset 0 0 0 4px #111827}
+.room.dim{opacity:.12}
+.room.ex{background:repeating-linear-gradient(45deg,rgba(156,163,175,.35) 0 6px,transparent 6px 12px)}
+.room.pend{background:rgba(239,68,68,.10);box-shadow:inset 0 0 0 2px rgba(220,38,38,.55)}
+.room.pend.sel{box-shadow:inset 0 0 0 4px #111827}
+.hits{position:absolute;left:0;top:0}
+.hit{position:absolute;cursor:pointer}
+.labels{position:absolute;left:0;top:0;pointer-events:none}
+.chip{position:absolute;transform:translate(-50%,-50%) scale(var(--ls,1));transform-origin:50% 50%;white-space:nowrap;text-align:center;
+  font-size:12px;line-height:1.2;color:var(--ink);background:rgba(255,255,255,.92);border-radius:7px;padding:3px 7px;box-shadow:0 1px 3px rgba(17,24,39,.18)}
+.chip b{display:block;font-size:12px}
+.chip span{display:block;font-size:10.5px;color:var(--ink2);max-width:120px;overflow:hidden;text-overflow:ellipsis}
+.labels.small .chip span{display:none}
+.chip.hide{display:none}
+.is3d .chip{display:none}
+.is3d .chip.sel{display:block}
+.floortag{position:absolute;font-weight:800;font-size:64px;color:#111827;letter-spacing:-.02em;white-space:nowrap;pointer-events:none}
+.is2d .floortag{display:none}
+
+.ctrl{position:absolute;display:flex;gap:6px;z-index:5}
+.ctrl.tl{left:14px;top:14px}
+.ctrl.tr{right:14px;top:14px}
+.ctrl.bl{left:14px;bottom:14px}
+.ctrl.br{right:14px;bottom:14px;flex-direction:column}
+.seg{display:flex;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:3px;box-shadow:var(--shadow)}
+.seg button{border:0;background:none;padding:6px 14px;border-radius:7px;font-weight:700;font-size:13px;color:var(--muted)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--surface)}
+.seg button:disabled{opacity:.4;cursor:default}
+.zbtn{width:38px;height:38px;border-radius:10px;border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow);display:grid;place-items:center;font-size:18px;font-weight:600;color:var(--ink2)}
+.zbtn:hover{background:var(--surface2)}
+.zbtn svg{width:18px;height:18px}
+.search{height:38px;width:240px;border:1px solid var(--line);border-radius:10px;padding:0 12px 0 34px;background:var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%239CA3AF' stroke-width='2'%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Cpath d='M11 11l3.5 3.5'/%3E%3C/svg%3E") 11px 50%/16px no-repeat;box-shadow:var(--shadow)}
+.legend{display:flex;gap:14px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:12.5px;color:var(--ink2);box-shadow:var(--shadow)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:18px;height:12px;border-radius:3px;display:inline-block}
+.tip{position:fixed;z-index:100;pointer-events:none;background:#111827;color:#fff;border-radius:10px;padding:9px 12px;font-size:12.5px;box-shadow:0 10px 30px rgba(0,0,0,.25);display:none;max-width:280px}
+.tip b{font-size:13.5px}
+.tip .bar{margin-top:7px}
+
+#plan{position:absolute;inset:0;width:100%;height:100%;display:block}
+#plan .room{cursor:pointer}
+#plan .room.hov .uf{filter:brightness(1.08)}
+#plan .room.hov .ol{stroke:#0F172A;stroke-width:3}
+#plan .room.sel .ol{stroke:#0F172A !important;stroke-width:6 !important;stroke-dasharray:none !important}
+.is3d #plan .room.sel .ol{stroke:#0F172A !important;stroke-width:4 !important}
+#plan .room.dim{opacity:.18}
+#plan .lb{pointer-events:none;font-family:var(--font)}
+#plan .lb text{paint-order:stroke;stroke:#fff;stroke-width:calc(var(--k) * 4px);stroke-linejoin:round}
+#plan .lb .t1{font-size:calc(var(--k) * 13px);font-weight:700;fill:#0F172A}
+#plan .lb .t2{font-size:calc(var(--k) * 11.5px);font-weight:500;fill:#334155}
+#plan .lb.one .t2{display:none}
+#plan .lb.one .t1{dominant-baseline:middle}
+#plan .lb.sel .t1{fill:#0F172A;font-size:calc(var(--k) * 15px)}
+#plan .ftag{font-size:calc(var(--k) * 22px);font-weight:800;fill:#0F172A;font-family:var(--font);paint-order:stroke;stroke:#fff;stroke-width:calc(var(--k) * 5px)}
+.preview svg{position:absolute;inset:8px;width:calc(100% - 16px);height:calc(100% - 16px)}
+.preview{background:var(--surface2)}
+.sync{font-size:12.5px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;margin-right:6px;white-space:nowrap}
+.sync::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--faint)}
+.sync.ok::before{background:#16A34A}.sync.busy::before{background:#F59E0B}.sync.err::before{background:#DC2626}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111827;color:#fff;padding:10px 16px;border-radius:10px;font-size:13.5px;z-index:200;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.dlg-bg{position:fixed;inset:0;background:rgba(17,24,39,.35);display:grid;place-items:center;z-index:300}
+.dlg{background:var(--surface);border-radius:16px;padding:22px;max-width:420px;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+.dlg p{margin:0 0 18px;font-size:14.5px;line-height:1.5}.dlg .row{display:flex;gap:8px;justify-content:flex-end}
+.btn.danger{background:#B42318;border-color:#B42318;color:#fff}
+/* ---------- table ---------- */
+.tablecard{flex-shrink:0;background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.tablehead{display:flex;align-items:center;gap:10px;padding:14px 18px}
+.tablehead h2{font-size:15px;margin:0;letter-spacing:-.01em}
+.count{font-size:12px;font-weight:600;color:var(--muted);background:var(--bg);border-radius:20px;padding:2px 9px}
+table{width:100%;border-collapse:collapse}
+th{font-size:12px;color:var(--muted);text-align:left;font-weight:600;padding:9px 14px;border-top:1px solid var(--line2);border-bottom:1px solid var(--line2);background:var(--surface2)}
+td{padding:10px 14px;border-bottom:1px solid var(--line2);font-size:13.5px}
+tr.row{cursor:pointer}
+tr.row:hover td{background:var(--surface2)}
+tr.row.sel td{background:var(--c-soft)}
+td.r,th.r{text-align:right}
+.code{font-weight:700}
+.sub{color:var(--muted);font-size:12px}
+.bar{display:flex;height:7px;border-radius:9px;overflow:hidden;background:var(--line2);min-width:80px}
+.bar i{display:block;height:100%}
+.bar .bc{background:var(--c)} .bar .bp{background:var(--p)}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:20px;white-space:nowrap}
+.t-horas{background:var(--c-soft);color:var(--c-ink)} .t-fijo{background:#F1ECFD;color:#5B34C4}
+.t-prorrata{background:#E6F6F2;color:#0B6B5A} .t-excluir{background:var(--bg);color:var(--muted)}
+.warnc{color:#B45309;font-weight:600;font-size:12.5px}
+.pctcell{display:flex;align-items:center;gap:10px}
+.pctcell .bar{width:90px}
+
+/* ---------- panel ---------- */
+.p-head{padding:20px 22px 16px;border-bottom:1px solid var(--line2)}
+.p-eyebrow{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted)}
+.codechip{font-weight:700;font-size:12px;background:var(--ink);color:var(--surface);border-radius:6px;padding:2px 7px}
+.p-head h2{margin:8px 0 2px;font-size:21px;letter-spacing:-.02em;line-height:1.2}
+.p-head p{margin:0;color:var(--muted);font-size:13px}
+.close{margin-left:auto;border:0;background:none;width:30px;height:30px;border-radius:8px;color:var(--muted);font-size:20px;line-height:1}
+.close:hover{background:var(--bg)}
+.p-sec{padding:16px 22px;border-bottom:1px solid var(--line2)}
+.p-sec h3{margin:0 0 10px;font-size:12.5px;font-weight:600;color:var(--muted)}
+.preview{position:relative;border-radius:12px;overflow:hidden;background:var(--surface);border:1px solid var(--line);height:210px}
+.preview .pv{position:absolute;left:0;top:0;transform-origin:0 0}
+.preview .pv img{position:absolute;left:0;top:0}
+.preview .pv .pf{position:absolute;mix-blend-mode:multiply}
+.preview .dims{position:absolute;right:8px;bottom:8px;font-size:12px;font-weight:600;background:rgba(17,24,39,.85);color:#fff;border-radius:7px;padding:3px 8px}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.res{border-radius:12px;padding:12px 14px}
+.res.c{background:var(--c-soft)} .res.p{background:var(--p-soft)}
+.res b{display:block;font-size:20px;letter-spacing:-.02em}
+.res.c b{color:var(--c-ink)} .res.p b{color:var(--p-ink)}
+.res span{font-size:12.5px;color:var(--ink2)}
+.bigbar{height:10px;margin-bottom:12px}
+.modes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mode{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface);text-align:left;display:flex;gap:10px;align-items:flex-start}
+.mode:hover{border-color:#CBD2DC}
+.mode .ic{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;flex-shrink:0;background:var(--bg);color:var(--ink2)}
+.mode .ic svg{width:16px;height:16px}
+.mode b{display:block;font-size:13px}
+.mode span{font-size:11.5px;color:var(--muted);line-height:1.3;display:block}
+.mode[aria-pressed=true]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.mode[aria-pressed=true] .ic{background:var(--ink);color:var(--surface)}
+.uses{display:flex;flex-direction:column;gap:8px}
+.use{display:grid;grid-template-columns:minmax(0,1fr) 120px 62px 30px;gap:6px;align-items:center}
+.usehead{display:grid;grid-template-columns:minmax(0,1fr) 120px 62px 30px;gap:6px;font-size:11.5px;color:var(--faint);font-weight:600;margin-bottom:6px}
+.in{height:38px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--surface);width:100%;min-width:0}
+.in:focus{border-color:var(--c);outline:none;box-shadow:0 0 0 3px rgba(47,98,232,.15)}
+textarea.in{height:72px;padding:9px 10px;resize:vertical}
+select.in.C{color:var(--c-ink);font-weight:600} select.in.P{color:var(--p-ink);font-weight:600}
+.x{height:30px;width:30px;border:0;background:none;border-radius:8px;color:var(--faint);font-size:18px}
+.x:hover{background:#FEF3F2;color:#B42318}
+.add{margin-top:10px;border:1px dashed #CBD2DC;background:var(--surface);border-radius:10px;height:38px;width:100%;font-weight:600;color:var(--ink2)}
+.add:hover{background:var(--surface2);border-color:#9CA3AF}
+.range{display:flex;align-items:center;gap:10px}
+.range input[type=range]{flex:1;accent-color:var(--c)}
+.range .in{width:84px}
+.help{font-size:13px;color:var(--ink2);line-height:1.55;margin:0}
+.help + .help{margin-top:8px}
+.note{font-size:12.5px;border-radius:10px;padding:10px 12px;margin:0;background:#FFF7E6;color:#7A4A00}
+.field{display:flex;flex-direction:column;gap:6px}
+.field label{font-size:12.5px;font-weight:600;color:var(--muted)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.fs{width:100%;border-collapse:collapse}
+.fs td,.fs th{padding:9px 0;border:0;border-bottom:1px solid var(--line2);font-size:13px;background:none}
+.fs th{font-size:12px;color:var(--muted)}
+.fs tr:last-child td{border-bottom:0;font-weight:700}
+.method p{margin:0 0 10px;font-size:13px;color:var(--ink2);line-height:1.55}
+.method b{color:var(--ink)}
+.bigdonut{display:flex;align-items:center;gap:18px}
+.bigdonut svg{width:110px;height:110px;transform:rotate(-90deg)}
+@media (max-width:1180px){.main{grid-template-columns:1fr}.panel{border-left:0;border-top:1px solid var(--line)}body{overflow:auto}.main,.left{overflow:visible}.kpis{grid-template-columns:1fr 1fr}.floors{margin:0}.brand{min-width:0}}
+
+:root[data-theme=dark]{color-scheme:dark;
+  --ink:#E6EAF0; --ink2:#C3CBD7; --muted:#97A3B6; --faint:#6B7789; --line:#2A3342; --line2:#222A36; --bg:#0E131A; --surface:#161C25; --surface2:#1B2230; --dot:#283141;
+  --c-soft:#1B2B52; --c-ink:#9DBBFF; --p-soft:#3B2A10; --p-ink:#F5C36A;
+  --shadow:0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.25)}
+@media (prefers-color-scheme: dark){:root:not([data-theme=light]){color-scheme:dark;
+  --ink:#E6EAF0; --ink2:#C3CBD7; --muted:#97A3B6; --faint:#6B7789; --line:#2A3342; --line2:#222A36; --bg:#0E131A; --surface:#161C25; --surface2:#1B2230; --dot:#283141;
+  --c-soft:#1B2B52; --c-ink:#9DBBFF; --p-soft:#3B2A10; --p-ink:#F5C36A;
+  --shadow:0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.25)}}
+#plan{user-select:none;-webkit-user-select:none}
+.t-fijo{background:color-mix(in srgb,#7C5CE0 18%,transparent);color:#8B6CF0} .t-prorrata{background:color-mix(in srgb,#0E9F87 18%,transparent);color:#14A38B}
+.note{background:color-mix(in srgb,#F59E0B 16%,transparent);color:var(--p-ink)}
+.x:hover{background:color-mix(in srgb,#DC2626 14%,transparent)}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><div class="logo" aria-hidden="true"></div><div><b>Uso de aulas</b><span>Concertado y privado · curso <span id="curso"></span></span></div></div>
+  <nav class="floors" role="tablist" id="floors" aria-label="Planta"></nav>
+  <div class="top-actions"><span class="sync" id="sync" aria-live="polite"></span>
+    <div class="menu">
+      <button class="btn icon-btn" id="menuBtn" aria-haspopup="true" aria-expanded="false" title="Copias">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+      <div class="menu-pop" id="menuPop" role="menu">
+        <button role="menuitem" id="reset" class="danger">Volver a los datos de partida</button>
+      </div>
+      
+    </div>
+    <button class="btn primary" id="xlsx"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14"/></svg>Exportar Excel</button>
+  </div>
+</header>
+
+<div class="main">
+  <div class="left">
+    <section class="kpis" id="kpis" aria-label="Totales"></section>
+    <section class="stagecard" id="stagecard">
+      <div class="viewport is2d" id="viewport"><svg id="plan" xmlns="http://www.w3.org/2000/svg"></svg></div>
+      <div class="ctrl tl">
+        <div class="seg" id="viewSeg"><button data-v="2d" aria-pressed="true">2D</button><button data-v="3d" aria-pressed="false">3D</button></div>
+        <input class="search" id="search" type="search" placeholder="Buscar aula o grupo" aria-label="Buscar aula o grupo">
+      </div>
+      <div class="ctrl br">
+        <button class="zbtn" id="zin" title="Acercar">+</button>
+        <button class="zbtn" id="zout" title="Alejar">−</button>
+        <button class="zbtn" id="zfit" title="Ver toda la planta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      </div>
+      <div class="ctrl bl legend">
+        <span><i class="sw" style="background:var(--c)"></i>Concertado</span>
+        <span><i class="sw" style="background:var(--p)"></i>Privado</span>
+        <span><i class="sw" style="background:repeating-linear-gradient(135deg,rgba(47,98,232,.45) 0 4px,rgba(238,154,26,.5) 4px 7px)"></i>Zona común</span>
+        <span><i class="sw" style="background:repeating-linear-gradient(45deg,#D1D5DB 0 3px,#fff 3px 6px);border:1px solid #D1D5DB"></i>No computa</span>
+        <span><i class="sw" style="box-shadow:inset 0 0 0 2px #DC2626;background:#FEF2F2"></i>Sin horas</span>
+      </div>
+    </section>
+    <section class="tablecard">
+      <div class="tablehead"><h2 id="tableTitle">Aulas</h2><span class="count" id="tableCount"></span></div>
+      <table>
+        <thead><tr><th>Aula</th><th>Uso</th><th class="r">m²</th><th>Reparto</th><th>Concertado</th><th class="r">m² concertado</th><th class="r">m² privado</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </section>
+  </div>
+  <aside class="panel" id="panel" aria-live="polite"></aside>
+</div>
+<div class="tip" id="tip"></div>
+<datalist id="groupsList"></datalist>
+
+<script>
+const DATA = {"curso": "2025-26", "rooms": [{"code": "0001", "planta": 0, "name": "CONSERJERÍA / ADMINISTRACIÓN", "label": "Conserjería / Administración", "m2": 75.98, "note": "Sala de facturación, conserjería y uniformes", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "office"}, {"code": "0002", "planta": 0, "name": "CUARTO MANTENIMIENTO", "label": "Cuarto Mantenimiento", "m2": 15.86, "note": "", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "storage"}, {"code": "0004", "planta": 0, "name": "CUARTO LIMPIEZA", "label": "Cuarto Limpieza", "m2": 7.12, "note": "", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "storage"}, {"code": "0006", "planta": 0, "name": "ADMINISTRACIÓN (Informática)", "label": "Administración (informática)", "m2": 53.82, "note": "Secretaría, informática y contabilidad", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "office"}, {"code": "0008", "planta": 0, "name": "DIRECCIÓN (Sala de Reuniones)", "label": "Dirección (sala de Reuniones)", "m2": 13.87, "note": "En el plano, «Despacho Dirección»", "est": true, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "meeting"}, {"code": "0010", "planta": 0, "name": "PRESIDENCIA", "label": "Presidencia", "m2": 25.94, "note": "", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "office"}, {"code": "0012", "planta": 0, "name": "CONSEJO RECTOR", "label": "Consejo Rector", "m2": 28.35, "note": "", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "meeting"}, {"code": "1001", "planta": 0, "name": "SALA JUDO", "label": "Sala Judo", "m2": 52.99, "note": "", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "mat"}, {"code": "1002", "planta": 0, "name": "ESCUELA INFANTIL 2-3 AÑOS A", "label": "2 años A", "m2": 50.03, "note": "", "est": false, "mode": "horas", "uses": [{"g": "2 años A", "r": "P", "h": 40}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1003", "planta": 0, "name": "AULA DE ROBÓTICA", "label": "Robótica", "m2": 50.02, "note": "", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "workshop"}, {"code": "1004", "planta": 0, "name": "ESCUELA INFANTIL 2-3 AÑOS B", "label": "2 años B", "m2": 50.01, "note": "", "est": false, "mode": "horas", "uses": [{"g": "2 años B", "r": "P", "h": 40}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1005", "planta": 0, "name": "ESCUELA INFANTIL 2-3 AÑOS C", "label": "2 años C", "m2": 50.02, "note": "", "est": false, "mode": "horas", "uses": [{"g": "2 años C", "r": "P", "h": 40}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1006", "planta": 0, "name": "ESCUELA INFANTIL BEBÉS", "label": "Bebés", "m2": 50.02, "note": "0 años en Alexia: A 8 · B 8 · C 7 (23) en cuatro aulas: la lista no dice qué letra va en cada una", "est": true, "mode": "horas", "uses": [{"g": "Bebés", "r": "P", "h": 40}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1007", "planta": 0, "name": "ESCUELA INFANTIL BEBÉS", "label": "Bebés", "m2": 50.03, "note": "Ver 1006", "est": true, "mode": "horas", "uses": [{"g": "Bebés", "r": "P", "h": 40}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1008", "planta": 0, "name": "ESCUELA INFANTIL BEBÉS", "label": "Bebés", "m2": 50.01, "note": "Ver 1006", "est": true, "mode": "horas", "uses": [{"g": "Bebés", "r": "P", "h": 40}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1009", "planta": 0, "name": "ESCUELA INFANTIL BEBÉS", "label": "Bebés", "m2": 50.01, "note": "Ver 1006", "est": true, "mode": "horas", "uses": [{"g": "Bebés", "r": "P", "h": 40}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1010", "planta": 0, "name": "ESCUELA INFANTIL 1-2 AÑOS", "label": "1-2 años", "m2": 50.01, "note": "1 año A, B, C y D tienen 14 alumnos cada uno", "est": true, "mode": "horas", "uses": [{"g": "1-2 años", "r": "P", "h": 40}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1011", "planta": 0, "name": "ESCUELA INFANTIL 1-2 AÑOS", "label": "1-2 años", "m2": 50.02, "note": "", "est": true, "mode": "horas", "uses": [{"g": "1-2 años", "r": "P", "h": 40}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1012", "planta": 0, "name": "ESCUELA INFANTIL 1-2 AÑOS", "label": "1-2 años", "m2": 50.03, "note": "", "est": true, "mode": "horas", "uses": [{"g": "1-2 años", "r": "P", "h": 40}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1013", "planta": 0, "name": "ESCUELA INFANTIL 1-2 AÑOS", "label": "1-2 años", "m2": 50.01, "note": "", "est": true, "mode": "horas", "uses": [{"g": "1-2 años", "r": "P", "h": 40}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "3001", "planta": 0, "name": "2o ESO B", "label": "2º ESO B", "m2": 54.17, "note": "", "est": false, "mode": "horas", "uses": [{"g": "2º ESO B", "r": "C", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "3002", "planta": 0, "name": "2o ESO A", "label": "2º ESO A", "m2": 53.88, "note": "", "est": false, "mode": "horas", "uses": [{"g": "2º ESO A", "r": "C", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "3003", "planta": 0, "name": "2o ESO D", "label": "2º ESO D", "m2": 53.87, "note": "", "est": false, "mode": "horas", "uses": [{"g": "2º ESO D", "r": "C", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "3004", "planta": 0, "name": "2o ESO C", "label": "2º ESO C", "m2": 53.97, "note": "", "est": false, "mode": "horas", "uses": [{"g": "2º ESO C", "r": "C", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "3005", "planta": 0, "name": "3o ESO C", "label": "3º ESO C", "m2": 53.98, "note": "", "est": false, "mode": "horas", "uses": [{"g": "3º ESO C", "r": "C", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "3006", "planta": 0, "name": "2o ESO E", "label": "2º ESO E", "m2": 53.96, "note": "", "est": false, "mode": "horas", "uses": [{"g": "2º ESO E", "r": "C", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "3007", "planta": 0, "name": "3o ESO B", "label": "3º ESO B", "m2": 52.48, "note": "", "est": false, "mode": "horas", "uses": [{"g": "3º ESO B", "r": "C", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "3008", "planta": 0, "name": "3o ESO A", "label": "3º ESO A", "m2": 53.72, "note": "", "est": false, "mode": "horas", "uses": [{"g": "3º ESO A", "r": "C", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "4001", "planta": 0, "name": "VESTUARIOS PISCINA / PABELLÓN", "label": "Vestuarios Piscina / Pabellón", "m2": 225.45, "note": "Varios vestuarios (1 a 5, unos 48 m² cada uno)", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": true, "kind": "lockers"}, {"code": "4002", "planta": 0, "name": "VESTUARIOS PABELLÓN / PISCINA", "label": "Vestuarios Pabellón / Piscina", "m2": 324.09, "note": "Varios vestuarios (1 a 5, unos 48 m² cada uno)", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": true, "kind": "lockers"}, {"code": "1101", "planta": 1, "name": "4 PRI A", "label": "4º EPO A", "m2": 53.48, "note": "", "est": false, "mode": "horas", "uses": [{"g": "4º EPO A", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1102", "planta": 1, "name": "2 PRI C", "label": "2º EPO C", "m2": 53.71, "note": "", "est": false, "mode": "horas", "uses": [{"g": "2º EPO C", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1103", "planta": 1, "name": "3 PRI B", "label": "3º EPO B", "m2": 53.52, "note": "", "est": false, "mode": "horas", "uses": [{"g": "3º EPO B", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1104", "planta": 1, "name": "3 PRI A", "label": "3º EPO A", "m2": 54.03, "note": "", "est": false, "mode": "horas", "uses": [{"g": "3º EPO A", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1105", "planta": 1, "name": "4 PRI C", "label": "4º EPO C", "m2": 54.02, "note": "", "est": false, "mode": "horas", "uses": [{"g": "4º EPO C", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1106", "planta": 1, "name": "4 PRI B", "label": "4º EPO B", "m2": 53.99, "note": "", "est": false, "mode": "horas", "uses": [{"g": "4º EPO B", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1107", "planta": 1, "name": "2 PRI B", "label": "2º EPO B", "m2": 53.39, "note": "", "est": false, "mode": "horas", "uses": [{"g": "2º EPO B", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1108", "planta": 1, "name": "2 PRI A", "label": "2º EPO A", "m2": 53.87, "note": "", "est": false, "mode": "horas", "uses": [{"g": "2º EPO A", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1109", "planta": 1, "name": "1 PRI A", "label": "1º EPO A", "m2": 52.81, "note": "", "est": false, "mode": "horas", "uses": [{"g": "1º EPO A", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1110", "planta": 1, "name": "SALA DE PROFESORES PRIMARIA", "label": "Sala de Profesores Primaria", "m2": 53.32, "note": "", "est": false, "mode": "fijo", "pct": 100, "uses": [], "m2est": false, "kind": "meeting"}, {"code": "1111", "planta": 1, "name": "1 PRI B", "label": "1º EPO B", "m2": 54.58, "note": "", "est": false, "mode": "horas", "uses": [{"g": "1º EPO B", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1112", "planta": 1, "name": "Nada", "label": "Nada", "m2": 55.07, "note": "Sin uso (en el plano, «4 años C»)", "est": false, "mode": "excluir", "uses": [], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1113", "planta": 1, "name": "1 PRI C", "label": "1º EPO C", "m2": 55.28, "note": "", "est": false, "mode": "horas", "uses": [{"g": "1º EPO C", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1114", "planta": 1, "name": "AULA ESTRELLA", "label": "Aula Estrella", "m2": 55.28, "note": "En el plano, «Aula TEA»", "est": false, "mode": "fijo", "pct": 100, "uses": [], "m2est": false, "kind": "classroom"}, {"code": "1115", "planta": 1, "name": "5 AÑOS A", "label": "5 años A", "m2": 54.54, "note": "", "est": false, "mode": "horas", "uses": [{"g": "5 años A", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1116", "planta": 1, "name": "4 AÑOS A", "label": "4 años A", "m2": 55.31, "note": "", "est": false, "mode": "horas", "uses": [{"g": "4 años A", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1117", "planta": 1, "name": "5 AÑOS B", "label": "5 años B", "m2": 53.6, "note": "", "est": false, "mode": "horas", "uses": [{"g": "5 años B", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1118", "planta": 1, "name": "4 AÑOS B", "label": "4 años B", "m2": 53.65, "note": "", "est": false, "mode": "horas", "uses": [{"g": "4 años B", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1119", "planta": 1, "name": "3 AÑOS C", "label": "3 años C", "m2": 53.65, "note": "", "est": false, "mode": "horas", "uses": [{"g": "3 años C", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1120", "planta": 1, "name": "3AÑOS A", "label": "3 años A", "m2": 53.64, "note": "", "est": false, "mode": "horas", "uses": [{"g": "3 años A", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1121", "planta": 1, "name": "5 AÑOS C", "label": "5 años C", "m2": 55.41, "note": "", "est": false, "mode": "horas", "uses": [{"g": "5 años C", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "1122", "planta": 1, "name": "3 AÑOS B", "label": "3 años B", "m2": 54.8, "note": "", "est": false, "mode": "horas", "uses": [{"g": "3 años B", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "infant"}, {"code": "2101", "planta": 1, "name": "BIBLIOTECA", "label": "Biblioteca", "m2": 151.76, "note": "", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "library"}, {"code": "2102", "planta": 1, "name": "SALÓN DE ACTOS", "label": "Salón de Actos", "m2": 428.62, "note": "", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "auditorium"}, {"code": "2103", "planta": 1, "name": "4 ESO B - AULA P. 2o DAM", "label": "4º ESO B / 2º DAM", "m2": 53.94, "note": "", "est": false, "mode": "horas", "uses": [{"g": "4º ESO B", "r": "C", "h": 30}, {"g": "2º DAM", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "2104", "planta": 1, "name": "4 ESO D - AULA P. 1o SMR", "label": "4º ESO D / 1º SMR", "m2": 54.01, "note": "", "est": false, "mode": "horas", "uses": [{"g": "4º ESO D", "r": "C", "h": 30}, {"g": "1º SMR", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "2105", "planta": 1, "name": "4 ESO A - AULA P. 1o DAM", "label": "4º ESO A / 1º DAM", "m2": 53.88, "note": "", "est": false, "mode": "horas", "uses": [{"g": "4º ESO A", "r": "C", "h": 30}, {"g": "1º DAM", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "2106", "planta": 1, "name": "4 ESO C - AULA P. 1o SMR", "label": "4º ESO C / 1º SMR", "m2": 53.16, "note": "La lista de secciones pone 1º SMR también aquí (¿2º SMR?)", "est": false, "mode": "horas", "uses": [{"g": "4º ESO C", "r": "C", "h": 30}, {"g": "1º SMR", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "2107", "planta": 1, "name": "3 ESO E", "label": "3º ESO E", "m2": 53.99, "note": "", "est": false, "mode": "horas", "uses": [{"g": "3º ESO E", "r": "C", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "2108", "planta": 1, "name": "3 ESO D", "label": "3º ESO D", "m2": 53.88, "note": "", "est": false, "mode": "horas", "uses": [{"g": "3º ESO D", "r": "C", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "2109", "planta": 1, "name": "Aula desdoble 1", "label": "Desdoble", "m2": 52.66, "note": "En el plano, «Aula polivalente Farmacia (M) 1º»", "est": true, "mode": "fijo", "pct": 100, "uses": [], "m2est": false, "kind": "classroom"}, {"code": "2110", "planta": 1, "name": "SALA DE PROFESORES ESO", "label": "Sala de Profesores Eso", "m2": 52.87, "note": "", "est": false, "mode": "fijo", "pct": 100, "uses": [], "m2est": false, "kind": "meeting"}, {"code": "3101", "planta": 1, "name": "1 ESO D", "label": "1º ESO D", "m2": 53.99, "note": "", "est": false, "mode": "horas", "uses": [{"g": "1º ESO D", "r": "C", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "3102", "planta": 1, "name": "1 ESO C", "label": "1º ESO C", "m2": 52.27, "note": "", "est": false, "mode": "horas", "uses": [{"g": "1º ESO C", "r": "C", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "3103", "planta": 1, "name": "1 ESO B", "label": "1º ESO B", "m2": 53.99, "note": "", "est": false, "mode": "horas", "uses": [{"g": "1º ESO B", "r": "C", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "3104", "planta": 1, "name": "1 ESO A", "label": "1º ESO A", "m2": 53.74, "note": "", "est": false, "mode": "horas", "uses": [{"g": "1º ESO A", "r": "C", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "3105", "planta": 1, "name": "1 ESO E", "label": "1º ESO E", "m2": 53.99, "note": "", "est": false, "mode": "horas", "uses": [{"g": "1º ESO E", "r": "C", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "3106", "planta": 1, "name": "2 BACHILLERATO A", "label": "2º Bachillerato A", "m2": 53.88, "note": "", "est": false, "mode": "horas", "uses": [{"g": "2º Bachillerato A", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "3107", "planta": 1, "name": "2 BACHILLERATO C", "label": "2º Bachillerato C", "m2": 53.99, "note": "", "est": false, "mode": "horas", "uses": [{"g": "2º Bachillerato C", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "3108", "planta": 1, "name": "2 BACHILLERATOR B", "label": "2º Bachillerato B", "m2": 53.88, "note": "", "est": false, "mode": "horas", "uses": [{"g": "2º Bachillerato B", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1201", "planta": 2, "name": "1 BACHILLERATO B", "label": "1º Bachillerato B", "m2": 53.05, "note": "", "est": false, "mode": "horas", "uses": [{"g": "1º Bachillerato B", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1202", "planta": 2, "name": "1 BACHILLERATO A", "label": "1º Bachillerato A", "m2": 53.39, "note": "", "est": false, "mode": "horas", "uses": [{"g": "1º Bachillerato A", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1203", "planta": 2, "name": "2.ED.INFANTIL.CFGS", "label": "2º CFGS Educación Infantil", "m2": 53.6, "note": "Aula XII. El plano 2025-26 pone «2º CFGS Infantil» en las aulas XXI y XXIII (110,22 m²)", "est": true, "mode": "horas", "uses": [{"g": "2º CFGS Educación Infantil", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1204", "planta": 2, "name": "AULA DESDOBLE II", "label": "Desdoble", "m2": 25.09, "note": "", "est": false, "mode": "fijo", "pct": 100, "uses": [], "m2est": false, "kind": "classroom"}, {"code": "1205", "planta": 2, "name": "5 EPO B", "label": "5º EPO B", "m2": 53.02, "note": "", "est": false, "mode": "horas", "uses": [{"g": "5º EPO B", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1206", "planta": 2, "name": "1 BACHILLERATO C", "label": "1º Bachillerato C", "m2": 54.05, "note": "", "est": false, "mode": "horas", "uses": [{"g": "1º Bachillerato C", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1207", "planta": 2, "name": "5 EPO C", "label": "5º EPO C", "m2": 54.05, "note": "", "est": false, "mode": "horas", "uses": [{"g": "5º EPO C", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1208", "planta": 2, "name": "5 EPO A", "label": "5º EPO A", "m2": 53.5, "note": "", "est": false, "mode": "horas", "uses": [{"g": "5º EPO A", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1209", "planta": 2, "name": "AULA DESDOBLE", "label": "Desdoble", "m2": 53.98, "note": "Aula XIII (en el plano 2026-27, «3º EPO C»)", "est": true, "mode": "fijo", "pct": 100, "uses": [], "m2est": false, "kind": "classroom"}, {"code": "1210", "planta": 2, "name": "AULA P.T", "label": "Aula P.T.", "m2": 24.97, "note": "Una de las aulas de desdoble I, III o IV (24,97 / 26,83 / 26,62 m²)", "est": true, "mode": "fijo", "pct": 100, "uses": [], "m2est": false, "kind": "classroom"}, {"code": "1211", "planta": 2, "name": "AULA P.T", "label": "Aula P.T.", "m2": 26.83, "note": "Una de las aulas de desdoble I, III o IV (24,97 / 26,83 / 26,62 m²)", "est": true, "mode": "fijo", "pct": 100, "uses": [], "m2est": false, "kind": "classroom"}, {"code": "1212", "planta": 2, "name": "AULA DESDOBLE ESO", "label": "Desdoble ESO", "m2": 26.62, "note": "Una de las aulas de desdoble I, III o IV (24,97 / 26,83 / 26,62 m²)", "est": true, "mode": "fijo", "pct": 100, "uses": [], "m2est": false, "kind": "classroom"}, {"code": "1213", "planta": 2, "name": "6 EPO B", "label": "6º EPO B", "m2": 55.27, "note": "", "est": false, "mode": "horas", "uses": [{"g": "6º EPO B", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1214", "planta": 2, "name": "6 EPO A", "label": "6º EPO A", "m2": 55.78, "note": "", "est": false, "mode": "horas", "uses": [{"g": "6º EPO A", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1215", "planta": 2, "name": "MÚSICA", "label": "Música", "m2": 55.4, "note": "", "est": false, "mode": "fijo", "pct": 100, "uses": [], "m2est": false, "kind": "music"}, {"code": "1216", "planta": 2, "name": "6 EPO C", "label": "6º EPO C", "m2": 55.4, "note": "", "est": false, "mode": "horas", "uses": [{"g": "6º EPO C", "r": "C", "h": 25}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1217", "planta": 2, "name": "CFGM 1 TSEOS", "label": "1º TSEAS", "m2": 54.23, "note": "Mañana 27 + tarde 9. Ala oeste de la planta 2: aula exacta a confirmar", "est": true, "mode": "horas", "uses": [{"g": "1º TSEAS", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1218", "planta": 2, "name": "CFGS 2 TSEOS", "label": "2º TSEAS", "m2": 54.23, "note": "Mañana 19 + tarde 0. En el plano, aula polivalente 2º TSEAS / 2º Guía (XXIV + XXII)", "est": true, "mode": "horas", "uses": [{"g": "2º TSEAS", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1219", "planta": 2, "name": "CFGM 1 TECO", "label": "1º Guía (TECO)", "m2": 55.99, "note": "Mañana 19 + tarde 19. Aula exacta a confirmar", "est": true, "mode": "horas", "uses": [{"g": "1º Guía (TECO)", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1220", "planta": 2, "name": "2 TECO N", "label": "2º Guía (TECO)", "m2": 56.01, "note": "En Alexia, 2º Guía solo tiene grupo de mañana (32)", "est": true, "mode": "horas", "uses": [{"g": "2º Guía (TECO)", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1221", "planta": 2, "name": "CGTM 2 PARAFARMACIA", "label": "2º Farmacia y Parafarmacia", "m2": 54.26, "note": "En el plano, «Aula polivalente Farmacia (M) 2º»", "est": false, "mode": "horas", "uses": [{"g": "2º Farmacia y Parafarmacia", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1222", "planta": 2, "name": "Ciclos CGFM 1 PARAFARMACIA", "label": "1º Farmacia y Parafarmacia", "m2": 111.23, "note": "En el plano, «Farmacia y Parafarmacia, aula taller (D)»", "est": true, "mode": "horas", "uses": [{"g": "1º Farmacia y Parafarmacia", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "1223", "planta": 2, "name": "Ciclos 2 TECO T", "label": "2º Guía tarde (TECO)", "m2": 55.99, "note": "En Alexia no hay grupo de 2º Guía de tarde. En el plano, la de 55,99 es «CFGS DAM (V) laboratorio»", "est": true, "mode": "horas", "uses": [{"g": "2º Guía tarde (TECO)", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "2201", "planta": 2, "name": "TATAMI", "label": "Tatami", "m2": 90.26, "note": "En el plano, aula polivalente 1º TSEAS / 1º Guía", "est": true, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "mat"}, {"code": "2202", "planta": 2, "name": "AULA S.T.E.A.M", "label": "Aula STEAM", "m2": 122.57, "note": "En el plano, «Taller de servicios socioculturales»", "est": true, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "workshop"}, {"code": "2203", "planta": 2, "name": "EXTRAESCOLAR PLASTICA", "label": "Extraescolar Plastica", "m2": 21.95, "note": "Una de las cuatro salas pequeñas (21,95 / 21,98 / 22,49 / 22,61 m²)", "est": true, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "workshop"}, {"code": "2204", "planta": 2, "name": "TALLER RADIO", "label": "Taller Radio", "m2": 21.98, "note": "Una de las cuatro salas pequeñas", "est": true, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "workshop"}, {"code": "2205", "planta": 2, "name": "Ciclos CFGM SMR AULA TECNICA", "label": "CFGM SMR (1º / 2º)", "m2": 91.15, "note": "", "est": false, "mode": "horas", "uses": [{"g": "1º SMR", "r": "P", "h": 30}, {"g": "2º SMR", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "2206", "planta": 2, "name": "SALA DE REUNIONES", "label": "Sala de Reuniones", "m2": 22.49, "note": "Una de las cuatro salas pequeñas", "est": true, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "meeting"}, {"code": "2207", "planta": 2, "name": "AULA POLIV. CFGS 1o INFANTIL", "label": "1º CFGS Educación Infantil", "m2": 89.85, "note": "", "est": false, "mode": "horas", "uses": [{"g": "1º CFGS Educación Infantil", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "2208", "planta": 2, "name": "ORIENTACIÓN ESO", "label": "Orientación Eso", "m2": 22.61, "note": "Una de las cuatro salas pequeñas", "est": true, "mode": "fijo", "pct": 100, "uses": [], "m2est": false, "kind": "office"}, {"code": "2210", "planta": 2, "name": "LIMPIEZA", "label": "Limpieza", "m2": 0, "note": "No sale en el plano", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "storage"}, {"code": "2212", "planta": 2, "name": "Ciclos SMR 2", "label": "2º SMR", "m2": 76.35, "note": "En el plano, «Informática secundaria y bachillerato»", "est": true, "mode": "horas", "uses": [{"g": "2º SMR", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "2214", "planta": 2, "name": "AULA MÚSICA ESO", "label": "Música ESO", "m2": 48.53, "note": "", "est": false, "mode": "fijo", "pct": 100, "uses": [], "m2est": false, "kind": "music"}, {"code": "2216", "planta": 2, "name": "AULA PLASTICA ESO", "label": "Plástica ESO", "m2": 44.66, "note": "", "est": false, "mode": "fijo", "pct": 100, "uses": [], "m2est": false, "kind": "workshop"}, {"code": "2218", "planta": 2, "name": "ALMACÉN INFORMÁTICA", "label": "Almacén Informática", "m2": 15.11, "note": "En el plano, «Almacén III»", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "storage"}, {"code": "3201", "planta": 2, "name": "L. DE BIOLOGÍA Y GEOLOGÍA - ESO BACH", "label": "Laboratorio (ESO-Bach)", "m2": 70.12, "note": "", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "lab"}, {"code": "3202", "planta": 2, "name": "TALLER DE TECNOLOGÍA", "label": "Tecnología (ESO-Bach)", "m2": 108.48, "note": "", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "workshop"}, {"code": "3203", "planta": 2, "name": "L. DE QUÍMICA", "label": "Laboratorio (ESO-Bach / Farmacia)", "m2": 72.36, "note": "", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "lab"}, {"code": "3204", "planta": 2, "name": "Ciclos DAM 1 Y 2", "label": "1º DAM / 2º DAM", "m2": 108.26, "note": "", "est": false, "mode": "horas", "uses": [{"g": "1º DAM", "r": "P", "h": 30}, {"g": "2º DAM", "r": "P", "h": 30}], "pct": 50, "m2est": false, "kind": "classroom"}, {"code": "3205", "planta": 2, "name": "LABORATORIO DE FÍSICA", "label": "Laboratorio (ESO-Bach)", "m2": 70.77, "note": "", "est": false, "mode": "prorrata", "uses": [], "pct": 50, "m2est": false, "kind": "lab"}, {"code": "Z01", "planta": 0, "name": "", "label": "Piscina", "m2": 706.08, "note": "", "est": false, "m2est": false, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "pool"}, {"code": "Z02", "planta": 0, "name": "", "label": "Cafetería", "m2": 177.91, "note": "", "est": false, "m2est": false, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "cafe"}, {"code": "Z03", "planta": 0, "name": "", "label": "Pabellón polideportivo", "m2": 915.12, "note": "", "est": false, "m2est": false, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "court"}, {"code": "Z04", "planta": 0, "name": "", "label": "Comedor", "m2": 642.0, "note": "", "est": false, "m2est": false, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "dining"}, {"code": "Z05", "planta": 0, "name": "", "label": "Cocina", "m2": 86.3, "note": "", "est": false, "m2est": false, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "kitchen"}, {"code": "Z06", "planta": 0, "name": "", "label": "Patio infantil", "m2": 805.96, "note": "", "est": false, "m2est": false, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "playground"}, {"code": "Z07", "planta": 0, "name": "", "label": "Aula polivalente (patio infantil)", "m2": 111.66, "note": "", "est": false, "m2est": false, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "hall"}, {"code": "Z08", "planta": 0, "name": "", "label": "Huerto ecológico", "m2": 1084.66, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "garden"}, {"code": "Z09", "planta": 0, "name": "", "label": "Patio I", "m2": 892.73, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "playground"}, {"code": "Z45", "planta": 0, "name": "", "label": "Pista de fútbol 7", "m2": 896.36, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "field"}, {"code": "Z10", "planta": 0, "name": "", "label": "Patio II · pista polideportiva", "m2": 1433.41, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "sportcourt"}, {"code": "Z11", "planta": 0, "name": "", "label": "Pasillo infantil", "m2": 123.64, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "corridor"}, {"code": "Z12", "planta": 0, "name": "", "label": "Escalera infantil", "m2": 117.99, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "stair"}, {"code": "Z13", "planta": 0, "name": "", "label": "Aseos infantil", "m2": 53.42, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "wc"}, {"code": "Z14", "planta": 0, "name": "", "label": "Vestíbulo principal", "m2": 183.4, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "lobby"}, {"code": "Z15", "planta": 0, "name": "", "label": "Pasillo administración", "m2": 52.8, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "corridor"}, {"code": "Z16", "planta": 0, "name": "", "label": "Archivo", "m2": 45.5, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "storage"}, {"code": "Z17", "planta": 0, "name": "", "label": "Enfermería", "m2": 57.0, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "office"}, {"code": "Z18", "planta": 0, "name": "", "label": "Cuarto rack", "m2": 9.5, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "storage"}, {"code": "Z19", "planta": 0, "name": "", "label": "Pasillo ESO", "m2": 57.14, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "corridor"}, {"code": "Z20", "planta": 0, "name": "", "label": "Aseos ESO", "m2": 50.18, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "wc"}, {"code": "Z21", "planta": 0, "name": "", "label": "Escalera ESO", "m2": 63.27, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "stair"}, {"code": "Z22", "planta": 0, "name": "", "label": "Aseos y vestuarios comedor", "m2": 118.18, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "wc"}, {"code": "Z23", "planta": 0, "name": "", "label": "Pérgola entre patio infantil y aulas", "m2": 238.64, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "lobby"}, {"code": "Z24", "planta": 0, "name": "", "label": "Patio entre huerto y patio infantil", "m2": 463.41, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "playground"}, {"code": "Z25", "planta": 0, "name": "", "label": "Paso entre ESO y comedor", "m2": 313.09, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "lobby"}, {"code": "Z26", "planta": 0, "name": "", "label": "Hall de secretaría", "m2": 245.73, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "lobby"}, {"code": "Z46", "planta": 0, "name": "", "label": "Porche de acceso", "m2": 156.48, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "lobby"}, {"code": "Z27", "planta": 0, "name": "", "label": "Pérgola junto a la piscina", "m2": 250.36, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "lobby"}, {"code": "Z28", "planta": 0, "name": "", "label": "Paso al pabellón", "m2": 120.45, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "lobby"}, {"code": "Z29", "planta": 0, "name": "", "label": "Cuarto de monitores y paso", "m2": 77.5, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "office"}, {"code": "Z30", "planta": 0, "name": "", "label": "Edificio auxiliar (cocina y aseos)", "m2": 87.69, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "wc"}, {"code": "Z47", "planta": 0, "name": "", "label": "Paso y escalera ESO", "m2": 88.64, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "stair"}, {"code": "Z48", "planta": 0, "name": "", "label": "Acceso oeste", "m2": 50.23, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "stair"}, {"code": "Z67", "planta": 0, "name": "", "label": "Pórtico entre patio y administración", "m2": 151.57, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "lobby"}, {"code": "Z68", "planta": 0, "name": "", "label": "Patio entre comedor y pista", "m2": 592.61, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "playground"}, {"code": "Z69", "planta": 0, "name": "", "label": "Zona exterior de la piscina", "m2": 448.2, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "playground"}, {"code": "Z31", "planta": 1, "name": "", "label": "Pasillo primaria e infantil", "m2": 199.13, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "corridor"}, {"code": "Z32", "planta": 1, "name": "", "label": "Escalera oeste", "m2": 117.53, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "stair"}, {"code": "Z33", "planta": 1, "name": "", "label": "Aseos primaria", "m2": 51.88, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "wc"}, {"code": "Z34", "planta": 1, "name": "", "label": "Escalera central", "m2": 51.46, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "stair"}, {"code": "Z35", "planta": 1, "name": "", "label": "Pasillo ESO", "m2": 59.04, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "corridor"}, {"code": "Z36", "planta": 1, "name": "", "label": "Aseos ESO", "m2": 53.42, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "wc"}, {"code": "Z37", "planta": 1, "name": "", "label": "Escalera ESO", "m2": 68.55, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "stair"}, {"code": "Z38", "planta": 1, "name": "", "label": "Pasillo Bachillerato", "m2": 95.25, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "corridor"}, {"code": "Z39", "planta": 1, "name": "", "label": "Despacho y recepción", "m2": 37.5, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "office"}, {"code": "Z40", "planta": 1, "name": "", "label": "Aseos salón de actos", "m2": 57.32, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "wc"}, {"code": "Z41", "planta": 1, "name": "", "label": "Sala de ensayo", "m2": 49.92, "note": "", "est": false, "m2est": false, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "hall"}, {"code": "Z42", "planta": 1, "name": "", "label": "Vestíbulo salón de actos", "m2": 165.57, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "lobby"}, {"code": "Z43", "planta": 1, "name": "", "label": "Camerinos y almacén", "m2": 79.77, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "storage"}, {"code": "Z44", "planta": 1, "name": "", "label": "Pasillo norte", "m2": 52.7, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "corridor"}, {"code": "Z60", "planta": 1, "name": "", "label": "Escalera sur ESO", "m2": 22.93, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "stair"}, {"code": "Z61", "planta": 1, "name": "", "label": "Escalera y cabina de proyección", "m2": 189.82, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "stair"}, {"code": "Z62", "planta": 1, "name": "", "label": "Escalera exterior oeste", "m2": 79.61, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "stair"}, {"code": "Z51", "planta": 2, "name": "", "label": "Pasillo primaria y ciclos", "m2": 186.68, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "corridor"}, {"code": "Z52", "planta": 2, "name": "", "label": "Escalera oeste", "m2": 117.53, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "stair"}, {"code": "Z53", "planta": 2, "name": "", "label": "Aseos planta 2", "m2": 52.27, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "wc"}, {"code": "Z54", "planta": 2, "name": "", "label": "Escalera central", "m2": 50.45, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "stair"}, {"code": "Z55", "planta": 2, "name": "", "label": "Pasillo laboratorios", "m2": 59.18, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "corridor"}, {"code": "Z56", "planta": 2, "name": "", "label": "Aseos laboratorios", "m2": 55.96, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "wc"}, {"code": "Z57", "planta": 2, "name": "", "label": "Pasillo ciclos", "m2": 91.91, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "corridor"}, {"code": "Z58", "planta": 2, "name": "", "label": "Vestíbulo y escalera este", "m2": 271.0, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "lobby"}, {"code": "Z63", "planta": 2, "name": "", "label": "Escalera y hall laboratorios", "m2": 68.58, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "stair"}, {"code": "Z64", "planta": 2, "name": "", "label": "Pasillo norte", "m2": 57.85, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "corridor"}, {"code": "Z65", "planta": 2, "name": "", "label": "Escalera sur laboratorios", "m2": 20.6, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "stair"}, {"code": "Z66", "planta": 2, "name": "", "label": "Escalera exterior oeste", "m2": 59.26, "note": "", "est": false, "m2est": true, "mode": "prorrata", "uses": [], "pct": 50, "zone": true, "kind": "stair"}, {"code": "Z59", "planta": 2, "name": "", "label": "Salón de actos (doble altura)", "m2": 462.0, "note": "", "est": false, "m2est": true, "mode": "excluir", "uses": [], "pct": 50, "zone": true, "kind": "void"}], "groups": [{"g": "Bebés A", "r": "P", "n": 8}, {"g": "Bebés B", "r": "P", "n": 8}, {"g": "Bebés C", "r": "P", "n": 7}, {"g": "1-2 años A", "r": "P", "n": 14}, {"g": "1-2 años B", "r": "P", "n": 14}, {"g": "1-2 años C", "r": "P", "n": 14}, {"g": "1-2 años D", "r": "P", "n": 14}, {"g": "2 años A", "r": "P", "n": 16}, {"g": "2 años B", "r": "P", "n": 17}, {"g": "2 años C", "r": "P", "n": 16}, {"g": "3 años A", "r": "C", "n": 19}, {"g": "3 años B", "r": "C", "n": 17}, {"g": "3 años C", "r": "C", "n": 18}, {"g": "4 años A", "r": "C", "n": 21}, {"g": "4 años B", "r": "C", "n": 20}, {"g": "5 años A", "r": "C", "n": 19}, {"g": "5 años B", "r": "C", "n": 19}, {"g": "5 años C", "r": "C", "n": 19}, {"g": "1º EPO A", "r": "C", "n": 21}, {"g": "1º EPO B", "r": "C", "n": 21}, {"g": "1º EPO C", "r": "C", "n": 19}, {"g": "2º EPO A", "r": "C", "n": 22}, {"g": "2º EPO B", "r": "C", "n": 21}, {"g": "2º EPO C", "r": "C", "n": 21}, {"g": "3º EPO A", "r": "C", "n": 26}, {"g": "3º EPO B", "r": "C", "n": 27}, {"g": "4º EPO A", "r": "C", "n": 25}, {"g": "4º EPO B", "r": "C", "n": 25}, {"g": "4º EPO C", "r": "C", "n": 25}, {"g": "5º EPO A", "r": "C", "n": 25}, {"g": "5º EPO B", "r": "C", "n": 27}, {"g": "5º EPO C", "r": "C", "n": 25}, {"g": "6º EPO A", "r": "C", "n": 27}, {"g": "6º EPO B", "r": "C", "n": 26}, {"g": "6º EPO C", "r": "C", "n": 27}, {"g": "1º ESO A", "r": "C", "n": 22}, {"g": "1º ESO B", "r": "C", "n": 21}, {"g": "1º ESO C", "r": "C", "n": 22}, {"g": "1º ESO D", "r": "C", "n": 23}, {"g": "1º ESO E", "r": "C", "n": 18}, {"g": "2º ESO A", "r": "C", "n": 23}, {"g": "2º ESO B", "r": "C", "n": 23}, {"g": "2º ESO C", "r": "C", "n": 24}, {"g": "2º ESO D", "r": "C", "n": 24}, {"g": "2º ESO E", "r": "C", "n": 24}, {"g": "3º ESO A", "r": "C", "n": 24}, {"g": "3º ESO B", "r": "C", "n": 21}, {"g": "3º ESO C", "r": "C", "n": 24}, {"g": "3º ESO D", "r": "C", "n": 25}, {"g": "3º ESO E", "r": "C", "n": 25}, {"g": "4º ESO A", "r": "C", "n": 29}, {"g": "4º ESO B", "r": "C", "n": 30}, {"g": "4º ESO C", "r": "C", "n": 22}, {"g": "4º ESO D", "r": "C", "n": 21}, {"g": "1º Bachillerato A", "r": "P", "n": 23}, {"g": "1º Bachillerato B", "r": "P", "n": 20}, {"g": "1º Bachillerato C", "r": "P", "n": 26}, {"g": "2º Bachillerato A", "r": "P", "n": 21}, {"g": "2º Bachillerato B", "r": "P", "n": 20}, {"g": "2º Bachillerato C", "r": "P", "n": 27}, {"g": "1º Farmacia y Parafarmacia", "r": "P", "n": 16}, {"g": "2º Farmacia y Parafarmacia", "r": "P", "n": 18}, {"g": "1º Guía (TECO) tarde", "r": "P", "n": 19}, {"g": "1º Guía (TECO) mañana", "r": "P", "n": 19}, {"g": "2º Guía (TECO) mañana", "r": "P", "n": 32}, {"g": "1º SMR", "r": "P", "n": 20}, {"g": "2º SMR", "r": "P", "n": 21}, {"g": "1º DAM", "r": "P", "n": 12}, {"g": "2º DAM", "r": "P", "n": 23}, {"g": "1º TSEAS mañana", "r": "P", "n": 27}, {"g": "1º TSEAS tarde", "r": "P", "n": 9}, {"g": "2º TSEAS tarde", "r": "P", "n": 0}, {"g": "2º TSEAS mañana", "r": "P", "n": 19}, {"g": "1º CFGS Educación Infantil mañana", "r": "P", "n": 29}, {"g": "2º CFGS Educación Infantil", "r": "P", "n": 26}, {"g": "1º TSEAS", "r": "P", "n": 0}, {"g": "2º TSEAS", "r": "P", "n": 0}, {"g": "1º Guía (TECO)", "r": "P", "n": 0}, {"g": "2º Guía (TECO)", "r": "P", "n": 0}, {"g": "2º Guía tarde (TECO)", "r": "P", "n": 0}, {"g": "1º CFGS Educación Infantil", "r": "P", "n": 0}, {"g": "Bebés", "r": "P", "n": 0}, {"g": "1-2 años", "r": "P", "n": 0}], "geo": {"0001": [[1258, 1150, 155, 110]], "0002": [[1349, 1005, 64, 55]], "0004": [[1311, 1060, 38, 58]], "0006": [[1209, 1005, 102, 113]], "0008": [[1155, 1005, 54, 113]], "0010": [[1104, 1005, 51, 113]], "0012": [[1050, 1005, 54, 113]], "1001": [[789, 1150, 104, 112]], "1002": [[571, 1005, 109, 113]], "1003": [[680, 1150, 109, 112]], "1004": [[680, 1005, 109, 113]], "1005": [[569, 1150, 111, 112]], "1006": [[258, 1005, 103, 113]], "1007": [[361, 1005, 109, 113]], "1008": [[258, 1150, 103, 112]], "1009": [[361, 1150, 109, 112]], "1010": [[43, 1005, 109, 113]], "1011": [[152, 1005, 106, 113]], "1012": [[43, 1150, 109, 112]], "1013": [[152, 1150, 106, 112]], "3001": [[1123, 196, 113, 106]], "3002": [[980, 196, 113, 106]], "3003": [[1123, 302, 113, 104]], "3004": [[980, 302, 113, 104]], "3005": [[1123, 406, 113, 104]], "3006": [[980, 406, 113, 104]], "3007": [[1123, 510, 113, 105]], "3008": [[980, 510, 113, 105]], "4001": [[2410, 540, 310, 160]], "4002": [[2410, 705, 310, 230]], "1101": [[1306, 1150, 105, 111]], "1102": [[1307, 1005, 105, 113]], "1103": [[1202, 1150, 104, 111]], "1104": [[1203, 1005, 104, 113]], "1105": [[1099, 1150, 103, 111]], "1106": [[1099, 1005, 104, 113]], "1107": [[994, 1150, 105, 111]], "1108": [[994, 1005, 105, 113]], "1109": [[787, 1150, 105, 111]], "1110": [[788, 1005, 105, 113]], "1111": [[678, 1150, 109, 111]], "1112": [[680, 1005, 108, 113]], "1113": [[569, 1150, 109, 111]], "1114": [[571, 1005, 109, 113]], "1115": [[362, 1150, 109, 111]], "1116": [[362, 1005, 108, 113]], "1117": [[257, 1150, 105, 111]], "1118": [[257, 1005, 105, 113]], "1119": [[152, 1150, 105, 111]], "1120": [[152, 1005, 105, 113]], "1121": [[43, 1150, 109, 111]], "1122": [[43, 1005, 109, 113]], "2101": [[1325, 692, 110, 253]], "2102": [[1565, 777, 193, 340]], "2103": [[1468, 405, 113, 105]], "2104": [[1468, 510, 113, 107]], "2105": [[1326, 405, 111, 105]], "2106": [[1326, 510, 111, 107]], "2107": [[1468, 301, 113, 104]], "2108": [[1326, 301, 111, 104]], "2109": [[1326, 196, 111, 105]], "2110": [[1468, 196, 113, 105]], "3101": [[1124, 405, 111, 105]], "3102": [[1124, 510, 111, 105]], "3103": [[982, 405, 111, 105]], "3104": [[982, 510, 111, 105]], "3105": [[982, 301, 111, 104]], "3106": [[982, 196, 111, 105]], "3107": [[1124, 301, 111, 104]], "3108": [[1124, 196, 111, 105]], "1201": [[1308, 1150, 105, 111]], "1202": [[1308, 1005, 105, 115]], "1203": [[1205, 1150, 103, 111]], "1204": [[789, 1150, 50, 111]], "1205": [[995, 1150, 105, 111]], "1206": [[1205, 1005, 103, 115]], "1207": [[1100, 1150, 105, 111]], "1208": [[995, 1005, 105, 115]], "1209": [[1100, 1005, 105, 115]], "1210": [[789, 1005, 51, 115]], "1211": [[840, 1005, 55, 115]], "1212": [[839, 1150, 56, 111]], "1213": [[683, 1150, 106, 111]], "1214": [[683, 1005, 106, 115]], "1215": [[573, 1150, 110, 111]], "1216": [[573, 1005, 110, 115]], "1217": [[257, 1005, 105, 115]], "1218": [[257, 1150, 105, 111]], "1219": [[362, 1005, 110, 115]], "1220": [[362, 1150, 110, 111]], "1221": [[153, 1150, 104, 111]], "1222": [[44, 1005, 213, 115]], "1223": [[44, 1150, 109, 111]], "2201": [[1467, 197, 113, 175]], "2202": [[1326, 638, 111, 233]], "2203": [[1525, 616, 55, 61]], "2204": [[1467, 695, 113, 59]], "2205": [[1326, 370, 111, 178]], "2206": [[1467, 754, 113, 58]], "2207": [[1326, 197, 111, 173]], "2208": [[1467, 812, 113, 59]], "2210": [[1467, 677, 113, 18]], "2212": [[1467, 466, 113, 150]], "2214": [[1467, 372, 113, 94]], "2216": [[1326, 548, 111, 90]], "2218": [[1467, 616, 58, 61]], "3201": [[1123, 195, 113, 139]], "3202": [[981, 196, 111, 209]], "3203": [[1123, 334, 113, 141]], "3204": [[981, 405, 111, 211]], "3205": [[1123, 475, 113, 140]], "Z01": [[2070, 993, 515, 285]], "Z02": [[2592, 993, 116, 285]], "Z03": [[2405, 40, 345, 495]], "Z04": [[1325, 460, 260, 477], [1325, 300, 140, 160]], "Z05": [[1465, 300, 120, 160]], "Z06": [[25, 590, 435, 355]], "Z07": [[468, 735, 124, 205]], "Z08": [[25, 30, 575, 415]], "Z09": [[615, 580, 365, 360], [980, 690, 260, 250]], "Z45": [[615, 0, 340, 580]], "Z10": [[1760, 370, 595, 530]], "Z11": [[43, 1118, 850, 32]], "Z12": [[470, 1005, 101, 257]], "Z13": [[789, 1005, 104, 113]], "Z14": [[893, 1005, 157, 257]], "Z15": [[1050, 1118, 363, 32]], "Z16": [[1053, 1150, 91, 110]], "Z17": [[1144, 1150, 114, 110]], "Z18": [[1311, 1005, 38, 55]], "Z19": [[1093, 196, 30, 419]], "Z20": [[980, 100, 115, 96]], "Z21": [[1095, 100, 145, 96]], "Z22": [[1325, 200, 260, 100]], "Z23": [[25, 945, 875, 60]], "Z24": [[25, 448, 575, 142], [460, 590, 140, 145]], "Z25": [[1240, 100, 82, 840]], "Z26": [[1413, 945, 212, 255]], "Z46": [[1625, 945, 135, 255]], "Z27": [[1760, 900, 648, 85]], "Z28": [[2355, 370, 50, 530]], "Z29": [[2410, 935, 310, 55]], "Z30": [[1870, 1015, 182, 106]], "Z47": [[980, 615, 260, 75]], "Z48": [[0, 1005, 43, 257]], "Z67": [[900, 940, 513, 65]], "Z68": [[1585, 200, 175, 745]], "Z69": [[1760, 985, 310, 30], [1760, 1015, 110, 263], [2052, 1015, 18, 263], [1870, 1121, 182, 157], [1413, 1200, 347, 78]], "Z31": [[43, 1118, 1369, 32]], "Z32": [[470, 1005, 101, 256]], "Z33": [[893, 1005, 101, 113]], "Z34": [[892, 1150, 102, 111]], "Z35": [[1093, 196, 31, 419]], "Z36": [[982, 92, 113, 104]], "Z37": [[1095, 92, 145, 104]], "Z38": [[1437, 196, 31, 676]], "Z39": [[1325, 617, 110, 75]], "Z40": [[1468, 622, 97, 130]], "Z41": [[1468, 752, 97, 120]], "Z42": [[1437, 872, 128, 73], [1412, 945, 153, 177]], "Z43": [[1565, 682, 195, 90]], "Z44": [[1240, 162, 341, 34]], "Z60": [[1093, 615, 97, 52]], "Z61": [[1412, 1122, 348, 120]], "Z62": [[-70, 1032, 113, 155]], "Z51": [[44, 1120, 1369, 30]], "Z52": [[472, 1005, 101, 256]], "Z53": [[895, 1005, 100, 115]], "Z54": [[895, 1150, 100, 111]], "Z55": [[1092, 196, 31, 420]], "Z56": [[981, 88, 114, 108]], "Z57": [[1437, 197, 30, 674]], "Z58": [[1413, 871, 167, 357]], "Z63": [[1095, 90, 141, 107]], "Z64": [[1236, 160, 344, 37]], "Z65": [[1092, 616, 103, 44]], "Z66": [[-62, 1020, 106, 123]], "Z59": [[1580, 698, 231, 440]]}, "size": [2780, 1320], "ext": {"0": [-40, -40, 2790, 1318], "1": [-110, 52, 1800, 1301], "2": [-102, 48, 1851, 1301]}};
+const KEY = "usoAulas." + DATA.curso + ".v2";
+const PLANTAS = ["Planta baja", "Planta 1", "Planta 2"];
+const ICONS = {
+  horas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  fijo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 5L5 19"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/></svg>',
+  prorrata: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M3 12h18"/><rect x="3" y="3" width="18" height="18" rx="3"/></svg>',
+  excluir: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/></svg>',
+};
+const MODES = {
+  horas: {t: "Por horas", d: "Según las horas de cada grupo"},
+  fijo: {t: "Porcentaje fijo", d: "Lo decide el centro"},
+  prorrata: {t: "Zona común", d: "Como el total del colegio"},
+  excluir: {t: "No computa", d: "Fuera del cálculo"},
+};
+const fmt = (n, d = 2) => Number(n || 0).toLocaleString("es-ES", {minimumFractionDigits: d, maximumFractionDigits: d});
+const pct = (s, d = 1) => s == null ? "—" : fmt(s * 100, d) + " %";
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const $ = (id) => document.getElementById(id);
+
+/* ================= state ================= */
+function fresh() { return {rooms: JSON.parse(JSON.stringify(DATA.rooms))}; }
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY));
+    if (!s || !Array.isArray(s.rooms)) return null;
+    const have = new Set(s.rooms.map(r => r.code));
+    for (const r of DATA.rooms) if (!have.has(r.code)) s.rooms.push(JSON.parse(JSON.stringify(r)));
+    return s;
+  } catch (e) { return null; }
+}
+let state = load() || fresh();
+let sel = null, floor = "0", view = "2d", query = "", hover = null;
+function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+const byCode = (c) => state.rooms.find(r => r.code === c);
+
+/* ================= calculation ================= */
+function hoursOf(r) { let c = 0, p = 0; for (const u of r.uses || []) { const h = Math.max(0, Number(u.h) || 0); if (u.r === "C") c += h; else p += h; } return {c, p}; }
+function ownShare(r) {
+  if (r.mode === "excluir") return null;
+  if (r.mode === "fijo") return Math.min(100, Math.max(0, Number(r.pct) || 0)) / 100;
+  if (r.mode === "horas") { const h = hoursOf(r); return h.c + h.p > 0 ? h.c / (h.c + h.p) : null; }
+  return undefined;
+}
+function compute() {
+  let base = 0, baseC = 0;
+  for (const r of state.rooms) { const s = ownShare(r); if (s != null && r.m2 > 0) { base += r.m2; baseC += r.m2 * s; } }
+  const ratio = base > 0 ? baseC / base : 0.5;
+  const res = new Map();
+  const tot = {m2: 0, c: 0, p: 0, pending: 0, byFloor: [0, 1, 2].map(() => ({m2: 0, c: 0, p: 0})), ratio};
+  for (const r of state.rooms) {
+    let s = ownShare(r); if (s === undefined) s = ratio;
+    const m2 = Number(r.m2) || 0, ok = s !== null && r.mode !== "excluir";
+    const c = ok ? m2 * s : 0, p = ok ? m2 - c : 0, pending = r.mode === "horas" && s === null;
+    res.set(r.code, {s: ok ? s : null, c, p, pending});
+    if (ok) { tot.m2 += m2; tot.c += c; tot.p += p; const f = tot.byFloor[r.planta]; f.m2 += m2; f.c += c; f.p += p; }
+    if (pending) tot.pending++;
+  }
+  return {res, tot};
+}
+const barHtml = (s, cls = "") => s == null ? `<div class="bar ${cls}"></div>` : `<div class="bar ${cls}"><i class="bc" style="width:${s * 100}%"></i><i class="bp" style="width:${(1 - s) * 100}%"></i></div>`;
+function donut(s, r = 16, w = 6) {
+  const C = 2 * Math.PI * r, a = (s || 0) * C;
+  return `<svg viewBox="0 0 ${2 * r + w} ${2 * r + w}"><circle cx="${r + w / 2}" cy="${r + w / 2}" r="${r}" fill="none" stroke="var(--p)" stroke-width="${w}"/>
+    <circle cx="${r + w / 2}" cy="${r + w / 2}" r="${r}" fill="none" stroke="var(--c)" stroke-width="${w}" stroke-dasharray="${a} ${C}"/></svg>`;
+}
+
+/* ================= plan: drawn from scratch (2D + 3D with walls) ================= */
+const M = 14.8;                           // world units per metre
+const WALL = 40, LOW = 9, SLAB = 7, FZ = 1150, K = 0.56;
+const CA = Math.cos(-Math.PI / 6), SA = Math.sin(-Math.PI / 6);
+const INK = "#475569";
+const FLOOR = {pool: "#E3F0F5", court: "#F1DDBE", sportcourt: "#E7C3A0", field: "#C9E4BA", garden: "#D3E8C3", playground: "#F1E2BF",
+  corridor: "#EEF1F5", lobby: "#EEF1F5", stair: "#E8ECF1", wc: "#EAF0F6", void: "#F3F4F6", cafe: "#FBF6EE", dining: "#FBF6EE", kitchen: "#EFF2F6", mat: "#EEF5E6"};
+const OUTDOOR = new Set(["field", "garden", "playground", "sportcourt"]);
+const NOWALL = new Set([...OUTDOOR, "corridor", "lobby", "void"]);
+let cam = {x: 0, y: 0, s: 0.3}, sceneBox = [0, 0, 1000, 1000];
+const floorsShown = () => floor === "all" ? [0, 1, 2] : [Number(floor)];
+const is3d = () => floor === "all" || view === "3d";
+function matches(r) {
+  if (!query) return true;
+  return norm(r.code + " " + r.label + " " + r.name + " " + (r.uses || []).map(u => u.g).join(" ")).includes(norm(query));
+}
+
+/* ---------- furniture (world coords) ---------- */
+const Rr = (x, y, w, h, f = "#fff", s = INK, sw = 1, rx = 0) => ({k: "r", x, y, w, h, f, s, sw, rx});
+const Cc = (cx, cy, r, f = "#fff", s = INK, sw = 1) => ({k: "c", cx, cy, r, f, s, sw});
+const Ll = (x1, y1, x2, y2, s = INK, sw = 1) => ({k: "l", x1, y1, x2, y2, s, sw});
+function frame(x, y, w, h) { // "front" (board) on the longer free side
+  if (w >= h) return {W: w, D: h, r: (a, b, wa, db, ...o) => Rr(x + a, y + b, wa, db, ...o), c: (a, b, rr, ...o) => Cc(x + a, y + b, rr, ...o)};
+  return {W: h, D: w, r: (a, b, wa, db, ...o) => Rr(x + b, y + a, db, wa, ...o), c: (a, b, rr, ...o) => Cc(x + b, y + a, rr, ...o)};
+}
+function grid(W, D, cw, cd, gapA, gapB, m0, b0, m1 = m0) {
+  const out = [], n = Math.max(1, Math.floor((W - 2 * m0 + gapA) / (cw + gapA))), tw = n * cw + (n - 1) * gapA, a0 = (W - tw) / 2;
+  for (let b = b0; b + cd <= D - m1; b += cd + gapB) for (let i = 0; i < n; i++) out.push([a0 + i * (cw + gapA), b]);
+  return out;
+}
+function furniture(kind, x, y, w, h) {
+  const F = [], f = frame(x, y, w, h), {W, D} = f;
+  const board = () => F.push(f.r(W * .24, 1.5, W * .52, 3.5, "#334155", "none", 0));
+  const tdesk = () => F.push(f.r(W * .08, .9 * M, 1.5 * M, .75 * M));
+  switch (kind) {
+    case "classroom": case "music": {
+      if (W * D < 30 * M * M) { F.push(f.r(W / 2 - 1.5 * M, D / 2 - .7 * M, 3 * M, 1.4 * M, "#fff", INK, 1, 3)); break; }
+      board(); tdesk();
+      for (const [a, b] of grid(W, D, 1.25 * M, .55 * M, .75 * M, .85 * M, .7 * M, 2.8 * M, .5 * M)) {
+        F.push(f.r(a, b, 1.25 * M, .55 * M));
+        F.push(f.r(a + .13 * M, b + .62 * M, .38 * M, .3 * M, "#E2E8F0", INK, .8, 2), f.r(a + .74 * M, b + .62 * M, .38 * M, .3 * M, "#E2E8F0", INK, .8, 2));
+      }
+      break;
+    }
+    case "infant": {
+      F.push(f.r(W * .62, D * .1, W * .3, D * .28, "#FDE7C8", "none", 0, 6));
+      for (const [a, b] of grid(W * .6, D, 1.1 * M, 1.1 * M, 1.3 * M, 1.3 * M, .9 * M, 1.4 * M)) {
+        const cx = a + .55 * M, cy = b + .55 * M;
+        F.push(f.c(cx, cy, .55 * M));
+        for (const [dx, dy] of [[0, -.8], [0, .8], [-.8, 0], [.8, 0]]) F.push(f.c(cx + dx * M, cy + dy * M, .17 * M, "#E2E8F0", INK, .8));
+      }
+      for (const [a, b] of grid(W * .38, D * .5, 1.1 * M, 1.1 * M, 1.2 * M, 1.2 * M, .5 * M, D * .5 + 0)) {
+        const cx = W * .6 + a + .55 * M, cy = b + .55 * M; F.push(f.c(cx, cy, .55 * M));
+      }
+      break;
+    }
+    case "lab": {
+      board(); tdesk();
+      for (let b = 2.8 * M; b + .8 * M < D - .8 * M; b += 2.1 * M) { F.push(f.r(.9 * M, b, W - 1.8 * M, .8 * M, "#F8FAFC")); F.push(f.c(1.4 * M, b + .4 * M, .2 * M, "#BFDBFE")); }
+      break;
+    }
+    case "workshop": {
+      board();
+      for (const [a, b] of grid(W, D, 2.2 * M, 1.1 * M, 1.1 * M, 1.3 * M, .9 * M, 2.4 * M)) F.push(f.r(a, b, 2.2 * M, 1.1 * M, "#F8FAFC"));
+      F.push(f.r(.3 * M, D - .8 * M, W - .6 * M, .5 * M, "#E2E8F0"));
+      break;
+    }
+    case "library": {
+      F.push(Rr(x + 3, y + 3, w - 6, .45 * M, "#CBD5E1"), Rr(x + 3, y + 3, .45 * M, h - 6, "#CBD5E1"), Rr(x + w - 3 - .45 * M, y + 3, .45 * M, h - 6, "#CBD5E1"));
+      for (const [a, b] of grid(W, D, 2.2 * M, 1 * M, 1.4 * M, 1.5 * M, 1.4 * M, 1.6 * M, 1.2 * M)) {
+        F.push(f.r(a, b, 2.2 * M, 1 * M));
+        for (const da of [.3, 1.4]) F.push(f.c(a + da * M + .25 * M, b - .3 * M, .18 * M, "#E2E8F0", INK, .8), f.c(a + da * M + .25 * M, b + 1.3 * M, .18 * M, "#E2E8F0", INK, .8));
+      }
+      break;
+    }
+    case "auditorium": {
+      F.push(f.r(.8 * M, .5 * M, W - 1.6 * M, 3.4 * M, "#E2E8F0", INK, 1, 4));
+      const half = (W - 3.4 * M) / 2;
+      for (let b = 5.2 * M; b + .5 * M < D - .8 * M; b += .95 * M) F.push(f.r(1.1 * M, b, half, .5 * M, "#FCA5A5", "none", 0, 2), f.r(W / 2 + .6 * M, b, half, .5 * M, "#FCA5A5", "none", 0, 2));
+      break;
+    }
+    case "meeting": {
+      const tw = Math.min(W * .6, 6 * M), td = Math.min(D * .35, 1.6 * M);
+      F.push(f.r((W - tw) / 2, (D - td) / 2, tw, td, "#fff", INK, 1, 6));
+      for (let a = (W - tw) / 2 + .5 * M; a < (W + tw) / 2 - .3 * M; a += .9 * M) F.push(f.c(a, (D - td) / 2 - .35 * M, .2 * M, "#E2E8F0", INK, .8), f.c(a, (D + td) / 2 + .35 * M, .2 * M, "#E2E8F0", INK, .8));
+      break;
+    }
+    case "office": {
+      const n = Math.max(1, Math.floor((w - .6 * M) / (2.4 * M)));
+      for (let i = 0; i < n; i++) { const dx = x + .5 * M + i * 2.4 * M; F.push(Rr(dx, y + .5 * M, 1.6 * M, .8 * M), Cc(dx + .8 * M, y + 1.75 * M, .3 * M, "#E2E8F0", INK, .8)); }
+      if (h > 4 * M) F.push(Rr(x + 3, y + h - .7 * M, w - 6, .45 * M, "#CBD5E1"));
+      break;
+    }
+    case "storage": F.push(Rr(x + 3, y + 3, w - 6, .5 * M, "#CBD5E1"), Rr(x + 3, y + 3, .5 * M, h - 6, "#CBD5E1")); break;
+    case "wc": {
+      const n = Math.max(1, Math.floor(w / (1.1 * M)));
+      for (let i = 1; i < n; i++) F.push(Ll(x + i * w / n, y, x + i * w / n, y + Math.min(1.5 * M, h * .45)));
+      for (let i = 0; i < n; i++) F.push(Rr(x + (i + .5) * w / n - .25 * M, y + .3 * M, .5 * M, .6 * M, "#fff", INK, .8, 4));
+      for (let i = 0; i < Math.max(1, n - 1); i++) F.push(Cc(x + (i + 1) * w / n, y + h - .5 * M, .25 * M, "#DBEAFE", INK, .8));
+      break;
+    }
+    case "stair": {
+      const vert = h >= w;
+      if (vert) { F.push(Ll(x + w / 2, y + .8 * M, x + w / 2, y + h - .8 * M, INK, 1.5)); for (let t = y + .8 * M; t < y + h - .8 * M; t += .3 * M) F.push(Ll(x + 3, t, x + w - 3, t, "#94A3B8", .7)); }
+      else { F.push(Ll(x + .8 * M, y + h / 2, x + w - .8 * M, y + h / 2, INK, 1.5)); for (let t = x + .8 * M; t < x + w - .8 * M; t += .3 * M) F.push(Ll(t, y + 3, t, y + h - 3, "#94A3B8", .7)); }
+      break;
+    }
+    case "lockers": {
+      F.push(Rr(x + 3, y + 3, w - 6, .5 * M, "#CBD5E1"), Rr(x + 3, y + h - 3 - .5 * M, w - 6, .5 * M, "#CBD5E1"));
+      for (let b = y + 2 * M; b < y + h - 2 * M; b += 2.6 * M) F.push(Rr(x + w * .2, b, w * .6, .45 * M, "#fff", INK, .8, 2));
+      break;
+    }
+    case "mat": for (let i = x + M; i + 2 * M <= x + w - M; i += 2 * M) for (let j = y + M; j + M <= y + h - M; j += M) F.push(Rr(i, j, 2 * M, M, "#CFE3B4", "#9DBB7A", .6)); break;
+    case "pool": {
+      const px = x + 1.8 * M, py = y + 2.2 * M, pw = w * .7, ph = h - 4.4 * M;
+      F.push(Rr(px, py, pw, ph, "#7CC4E8", "#2B7FB8", 2, 4));
+      for (let j = py + ph / 6; j < py + ph - 2; j += ph / 6) F.push(Ll(px + 4, j, px + pw - 4, j, "#fff", 1.5));
+      F.push(Rr(x + w * .76, py + ph * .1, w * .2, ph * .8, "#9AD3EE", "#2B7FB8", 2, 4));
+      break;
+    }
+    case "court": case "sportcourt": {
+      const c = kind === "court" ? "#B45309" : "#fff", m = 1.2 * M, cx = x + w / 2, cy = y + h / 2;
+      F.push(Rr(x + m, y + m, w - 2 * m, h - 2 * m, "none", c, 2));
+      if (h > w) { F.push(Ll(x + m, cy, x + w - m, cy, c, 2), Rr(cx - 2.5 * M, y + m, 5 * M, 5.8 * M, "none", c, 2), Rr(cx - 2.5 * M, y + h - m - 5.8 * M, 5 * M, 5.8 * M, "none", c, 2)); }
+      else { F.push(Ll(cx, y + m, cx, y + h - m, c, 2), Rr(x + m, cy - 2.5 * M, 5.8 * M, 5 * M, "none", c, 2), Rr(x + w - m - 5.8 * M, cy - 2.5 * M, 5.8 * M, 5 * M, "none", c, 2)); }
+      F.push(Cc(cx, cy, 1.8 * M, "none", c, 2));
+      break;
+    }
+    case "field": {
+      const m = 1.5 * M, cx = x + w / 2, cy = y + h / 2, c = "#fff";
+      F.push(Rr(x + m, y + m, w - 2 * m, h - 2 * m, "none", c, 2.5), Ll(cx, y + m, cx, y + h - m, c, 2.5), Cc(cx, cy, 4.5 * M, "none", c, 2.5),
+        Rr(x + m, cy - 6 * M, 5 * M, 12 * M, "none", c, 2.5), Rr(x + w - m - 5 * M, cy - 6 * M, 5 * M, 12 * M, "none", c, 2.5));
+      break;
+    }
+    case "garden": for (let j = y + 2 * M; j + 1.2 * M < y + h - 2 * M; j += 2.6 * M) F.push(Rr(x + 2.5 * M, j, w - 5 * M, 1.2 * M, "#A7CF8A", "none", 0, 6)); break;
+    case "playground": {
+      F.push(Rr(x + w * .08, y + h * .12, w * .3, h * .3, "#EBCB8B", "none", 0, 10));
+      for (const [a, b] of [[.6, .25], [.8, .55], [.45, .7], [.2, .75], [.75, .85]]) F.push(Cc(x + w * a, y + h * b, 1.6 * M, "#9CCB86", "#6FA35A", 1));
+      break;
+    }
+    case "dining": {
+      for (let j = y + 1.6 * M; j + .8 * M < y + h - 1.2 * M; j += 2.3 * M)
+        for (let i = x + 1.2 * M; i + 5.5 * M < x + w - 1 * M; i += 6.8 * M) F.push(Rr(i, j, 5.5 * M, .8 * M, "#fff", INK, .8, 2));
+      break;
+    }
+    case "kitchen": F.push(Rr(x + 3, y + 3, w - 6, .7 * M, "#CBD5E1"), Rr(x + 3, y + 3, .7 * M, h - 6, "#CBD5E1"), Rr(x + w * .35, y + h * .4, w * .35, 1.1 * M, "#E2E8F0")); break;
+    case "cafe": for (const [a, b] of grid(w, h, .9 * M, .9 * M, 1.4 * M, 1.4 * M, 1 * M, 1.2 * M)) F.push(Cc(x + a + .45 * M, y + b + .45 * M, .45 * M)); break;
+  }
+  return F;
+}
+
+/* ---------- usage colours ---------- */
+function usageFill(r, x) {
+  if (r.mode === "excluir") return "url(#hatch)";
+  if (x.pending) return "rgba(239,68,68,.16)";
+  if (x.s == null) return "none";
+  if (r.mode === "prorrata") return "url(#prr)";
+  if (x.s >= .9999) return "rgba(47,98,232,.42)";
+  if (x.s <= .0001) return "rgba(238,154,26,.5)";
+  return `url(#g${r.code})`;
+}
+function defs(res, tot) {
+  const a = (tot.ratio * 22).toFixed(2);
+  let d = `<pattern id="hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="10" height="10" fill="rgba(229,231,235,.6)"/><rect width="3" height="10" fill="rgba(156,163,175,.45)"/></pattern>
+    <pattern id="prr" width="22" height="22" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="${a}" height="22" fill="rgba(47,98,232,.22)"/><rect x="${a}" width="${22 - a}" height="22" fill="rgba(238,154,26,.28)"/></pattern>`;
+  for (const r of state.rooms) {
+    const x = res.get(r.code); if (!x || x.s == null || r.mode === "prorrata") continue;
+    const p = (x.s * 100).toFixed(2);
+    d += `<linearGradient id="g${r.code}"><stop offset="${p}%" stop-color="#2F62E8" stop-opacity=".42"/><stop offset="${p}%" stop-color="#EE9A1A" stop-opacity=".5"/></linearGradient>`;
+  }
+  return d;
+}
+
+/* ---------- shape serialisers ---------- */
+const P = (pts) => pts.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ");
+function iso(x, y, z) { const u = x * CA - y * SA, v = x * SA + y * CA; return [u, v * K - z]; }
+const depth = (x, y) => x * SA + y * CA;
+function shape2d(s) {
+  if (s.k === "r") return `<rect x="${s.x.toFixed(1)}" y="${s.y.toFixed(1)}" width="${Math.max(0, s.w).toFixed(1)}" height="${Math.max(0, s.h).toFixed(1)}" rx="${s.rx}" fill="${s.f}" stroke="${s.s}" stroke-width="${s.sw}"/>`;
+  if (s.k === "c") return `<circle cx="${s.cx.toFixed(1)}" cy="${s.cy.toFixed(1)}" r="${s.r.toFixed(1)}" fill="${s.f}" stroke="${s.s}" stroke-width="${s.sw}"/>`;
+  return `<line x1="${s.x1.toFixed(1)}" y1="${s.y1.toFixed(1)}" x2="${s.x2.toFixed(1)}" y2="${s.y2.toFixed(1)}" stroke="${s.s}" stroke-width="${s.sw}"/>`;
+}
+function shape3d(s, z, lift = 0) {
+  if (s.k === "r") {
+    const h = lift ? Math.min(lift, 6) : 0, top = [iso(s.x, s.y, z + h), iso(s.x + s.w, s.y, z + h), iso(s.x + s.w, s.y + s.h, z + h), iso(s.x, s.y + s.h, z + h)];
+    let o = "";
+    if (h) { o += `<polygon points="${P([iso(s.x, s.y + s.h, z), iso(s.x + s.w, s.y + s.h, z), iso(s.x + s.w, s.y + s.h, z + h), iso(s.x, s.y + s.h, z + h)])}" fill="#CBD5E1"/>`; }
+    return o + `<polygon points="${P(top)}" fill="${s.f}" stroke="${s.s}" stroke-width="${s.sw}"/>`;
+  }
+  if (s.k === "c") { const pts = []; for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; pts.push(iso(s.cx + Math.cos(a) * s.r, s.cy + Math.sin(a) * s.r, z + (lift ? 3 : 0))); } return `<polygon points="${P(pts)}" fill="${s.f}" stroke="${s.s}" stroke-width="${s.sw}"/>`; }
+  const a = iso(s.x1, s.y1, z), b = iso(s.x2, s.y2, z);
+  return `<line x1="${a[0].toFixed(1)}" y1="${a[1].toFixed(1)}" x2="${b[0].toFixed(1)}" y2="${b[1].toFixed(1)}" stroke="${s.s}" stroke-width="${s.sw}"/>`;
+}
+
+/* ---------- one room ---------- */
+function room2d(r, res) {
+  const g = DATA.geo[r.code] || [], x = res.get(r.code), out = !NOWALL.has(r.kind), outdoor = OUTDOOR.has(r.kind);
+  let s = `<g class="room" data-code="${r.code}">`;
+  for (const [a, b, w, h] of g) s += `<rect x="${a}" y="${b}" width="${w}" height="${h}" fill="${FLOOR[r.kind] || "#fff"}"/>`;
+  for (const [a, b, w, h] of g) s += `<rect class="uf" x="${a}" y="${b}" width="${w}" height="${h}" fill="${usageFill(r, x)}"/>`;
+  for (const [a, b, w, h] of g) for (const f of furniture(r.kind, a, b, w, h)) s += shape2d(f);
+  for (const [a, b, w, h] of g) s += `<rect class="ol" x="${a}" y="${b}" width="${w}" height="${h}" fill="none" stroke="${out ? "#1E293B" : outdoor ? "#94A3B8" : "#CBD5E1"}" stroke-width="${out ? 3.2 : 1.5}" ${outdoor ? 'stroke-dasharray="8 6"' : ""}/>`;
+  return s + `</g>`;
+}
+function room3d(r, res, z, wallH = WALL) {
+  const g = DATA.geo[r.code] || [], x = res.get(r.code), walls = !NOWALL.has(r.kind), outdoor = OUTDOOR.has(r.kind);
+  let back = "", floorS = "", furn = "", front = "", slab = "";
+  for (const [a, b, w, h] of g) {
+    const c = [iso(a, b, z), iso(a + w, b, z), iso(a + w, b + h, z), iso(a, b + h, z)];
+    if (!outdoor) slab += `<polygon points="${P([iso(a, b + h, z), iso(a + w, b + h, z), iso(a + w, b + h, z - SLAB), iso(a, b + h, z - SLAB)])}" fill="#B6C0CE"/><polygon points="${P([iso(a, b, z), iso(a, b + h, z), iso(a, b + h, z - SLAB), iso(a, b, z - SLAB)])}" fill="#C7D0DC"/>`;
+    floorS += `<polygon points="${P(c)}" fill="${FLOOR[r.kind] || "#fff"}"/><polygon class="uf" points="${P(c)}" fill="${usageFill(r, x)}"/>`;
+    for (const f of furniture(r.kind, a, b, w, h)) furn += shape3d(f, z, f.k === "r" && f.f !== "none" && !outdoor && f.w > .6 * M && f.h > .4 * M ? 5 : 0);
+    if (walls) {
+      const H = wallH;
+      // back walls: north edge and east edge (seen from the inside)
+      back += `<polygon points="${P([iso(a, b, z), iso(a + w, b, z), iso(a + w, b, z + H), iso(a, b, z + H)])}" fill="#E9EDF3" stroke="#A5B1C2" stroke-width=".8"/>`;
+      back += `<polygon points="${P([iso(a + w, b, z), iso(a + w, b + h, z), iso(a + w, b + h, z + H), iso(a + w, b, z + H)])}" fill="#DCE2EA" stroke="#A5B1C2" stroke-width=".8"/>`;
+      back += `<polyline points="${P([iso(a, b, z + H), iso(a + w, b, z + H), iso(a + w, b + h, z + H)])}" fill="none" stroke="#334155" stroke-width="2.2" stroke-linejoin="round"/>`;
+      // front walls: low, so the inside stays visible
+      front += `<polygon points="${P([iso(a, b + h, z), iso(a + w, b + h, z), iso(a + w, b + h, z + LOW), iso(a, b + h, z + LOW)])}" fill="#CBD3DE" stroke="#94A3B8" stroke-width=".8"/>`;
+      front += `<polygon points="${P([iso(a, b, z), iso(a, b + h, z), iso(a, b + h, z + LOW), iso(a, b, z + LOW)])}" fill="#D5DCE5" stroke="#94A3B8" stroke-width=".8"/>`;
+      front += `<polyline points="${P([iso(a, b, z + LOW), iso(a, b + h, z + LOW), iso(a + w, b + h, z + LOW)])}" fill="none" stroke="#334155" stroke-width="2"/>`;
+    }
+    front += `<polygon class="ol" points="${P(c)}" fill="none" stroke="${walls ? "none" : outdoor ? "#94A3B8" : "#CBD5E1"}" stroke-width="1.2" ${outdoor ? 'stroke-dasharray="8 6"' : ""}/>`;
+  }
+  return `<g class="room" data-code="${r.code}">${slab}${back}${floorS}${furn}${front}</g>`;
+}
+function labelOf(r, z) {
+  const g = DATA.geo[r.code]; if (!g || !g.length) return "";
+  const big = g.reduce((a, b) => b[2] * b[3] > a[2] * a[3] ? b : a);
+  const cx = big[0] + big[2] / 2, cy = big[1] + big[3] / 2;
+  const [X, Y] = is3d() ? iso(cx, cy, z + (NOWALL.has(r.kind) ? 4 : WALL * .5)) : [cx, cy];
+  const w = is3d() ? Math.min(big[2], big[3]) * 1.0 : Math.min(big[2], big[3] * 1.6);
+  const t1 = r.zone ? r.label : r.code, t2 = r.zone ? "" : r.label;
+  return `<g class="lb" data-code="${r.code}" data-w="${w.toFixed(0)}" transform="translate(${X.toFixed(1)},${Y.toFixed(1)})">
+    <text class="t1" text-anchor="middle" dy="${t2 ? "-.15em" : ".35em"}">${esc(t1)}</text>${t2 ? `<text class="t2" text-anchor="middle" dy="1.05em">${esc(t2)}</text>` : ""}</g>`;
+}
+
+/* ---------- scene ---------- */
+function buildWorld() {
+  const {res, tot} = compute(), svg = $("plan");
+  let body = "", labels = "", pts = [];
+  floorsShown().forEach((fi, k) => {
+    const z = is3d() ? k * FZ : 0;
+    const rooms = state.rooms.filter(r => r.planta === fi);
+    if (is3d()) {
+      const order = rooms.map(r => { const g = DATA.geo[r.code] || [[0, 0, 0, 0]]; const b = g[0]; return [r, OUTDOOR.has(r.kind) ? -1e9 : depth(b[0] + b[2] / 2, b[1] + b[3] / 2)]; }).sort((a, b) => a[1] - b[1]);
+      for (const [r] of order) body += room3d(r, res, z);
+      const [x0, y0, x1, y1] = DATA.ext[fi];
+      for (const [a, b] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]) { pts.push(iso(a, b, z)); pts.push(iso(a, b, z + WALL)); }
+      const lp = iso(x0, y1, z);
+      labels += `<text class="ftag" x="${(lp[0] - 30).toFixed(0)}" y="${(lp[1] + 10).toFixed(0)}" text-anchor="end">${PLANTAS[fi]}</text>`;
+    } else {
+      const outd = rooms.filter(r => OUTDOOR.has(r.kind)), ind = rooms.filter(r => !OUTDOOR.has(r.kind));
+      for (const r of [...outd, ...ind]) body += room2d(r, res);
+      const [x0, y0, x1, y1] = DATA.ext[fi]; pts.push([x0, y0], [x1, y1]);
+    }
+    for (const r of rooms) labels += labelOf(r, z);
+  });
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  sceneBox = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  svg.innerHTML = `<defs id="dyn">${defs(res, tot)}</defs><g id="scene">${body}</g><g id="labels">${labels}</g>`;
+  $("viewport").className = "viewport " + (is3d() ? "is3d" : "is2d");
+  paintState();
+}
+function paintState() {
+  const {res, tot} = compute();
+  const d = $("dyn"); if (!d) return;
+  d.innerHTML = defs(res, tot);
+  document.querySelectorAll("#scene .room").forEach(el => {
+    const r = byCode(el.dataset.code), x = res.get(r.code), fill = usageFill(r, x);
+    el.querySelectorAll(".uf").forEach(u => u.setAttribute("fill", fill));
+    el.classList.toggle("sel", sel === r.code); el.classList.toggle("dim", !matches(r)); el.classList.toggle("pend", !!x.pending);
+  });
+  applyCam();
+}
+function applyCam() {
+  const svg = $("plan"), b = $("viewport").getBoundingClientRect();
+  svg.setAttribute("viewBox", `${cam.x} ${cam.y} ${b.width / cam.s} ${b.height / cam.s}`);
+  svg.style.setProperty("--k", (1 / cam.s).toFixed(4));
+  document.querySelectorAll("#labels .lb").forEach(l => {
+    const code = l.dataset.code, w = Number(l.dataset.w) * cam.s, r = byCode(code);
+    const show = code === sel || (w > (floor === "all" ? 40 : is3d() ? 24 : 46) && matches(r));
+    l.style.display = show ? "" : "none";
+    l.classList.toggle("one", w < (is3d() ? 70 : 95) && code !== sel);
+    l.classList.toggle("sel", code === sel);
+  });
+}
+function fit() {
+  const b = $("viewport").getBoundingClientRect(); if (!b.width) return;
+  const [a, c, e, f] = sceneBox, pad = 50, padB = 70;
+  const s = Math.min((b.width - pad * 2) / (e - a), (b.height - pad - padB) / (f - c));
+  cam = {s, x: a - (b.width / s - (e - a)) / 2, y: c - (pad + ((b.height - pad - padB) - (f - c) * s) / 2) / s};
+  applyCam();
+}
+function zoomAt(f, px, py) {
+  const ns = Math.min(6, Math.max(0.04, cam.s * f));
+  const wx = cam.x + px / cam.s, wy = cam.y + py / cam.s;
+  cam.s = ns; cam.x = wx - px / ns; cam.y = wy - py / ns; applyCam();
+}
+function focusRoom(code) {
+  const r = byCode(code); if (!r || is3d() || floor !== String(r.planta)) return;
+  const g = DATA.geo[code][0], b = $("viewport").getBoundingClientRect();
+  const sx = (g[0] + g[2] / 2 - cam.x) * cam.s, sy = (g[1] + g[3] / 2 - cam.y) * cam.s;
+  if (sx < 80 || sy < 80 || sx > b.width - 80 || sy > b.height - 80) { cam.x += (sx - b.width / 2) / cam.s; cam.y += (sy - b.height / 2) / cam.s; applyCam(); }
+}
+function previewSvg(r) {
+  const {res} = compute(), g = DATA.geo[r.code]; if (!g) return "";
+  const body = room3d(r, res, 0, WALL * 1.1);
+  const pts = []; for (const [a, b, w, h] of g) for (const [x, y] of [[a, b], [a + w, b], [a + w, b + h], [a, b + h]]) { pts.push(iso(x, y, 0)); pts.push(iso(x, y, WALL * 1.1)); }
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), pad = 14;
+  const vb = [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) - Math.min(...xs) + pad * 2, Math.max(...ys) - Math.min(...ys) + pad * 2];
+  return `<div class="preview"><svg viewBox="${vb.join(" ")}" preserveAspectRatio="xMidYMid meet"><defs>${defs(res, compute().tot)}</defs>${body}</svg><span class="dims">${r.m2 ? fmt(r.m2) + " m²" : "sin m²"}</span></div>`;
+}
+
+/* pan / zoom / hover */
+(() => {
+  const vp = $("viewport"); let drag = null, moved = false;
+  vp.addEventListener("wheel", (e) => { e.preventDefault(); const b = vp.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - b.left, e.clientY - b.top); }, {passive: false});
+  vp.addEventListener("pointerdown", (e) => { drag = {x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y}; moved = false; });
+  window.addEventListener("pointermove", (e) => {
+    if (drag) {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!moved && Math.hypot(dx, dy) > 4) { moved = true; vp.classList.add("dragging"); hideTip(); }
+      if (moved) { cam.x = drag.cx - dx / cam.s; cam.y = drag.cy - dy / cam.s; applyCam(); return; }
+    }
+    const el = e.target.closest?.("#scene .room"), code = el ? el.dataset.code : null;
+    if (code !== hover) { hover = code; document.querySelectorAll("#scene .room.hov").forEach(x => x.classList.remove("hov")); if (el) el.classList.add("hov"); }
+    if (code) showTip(code, e.clientX, e.clientY); else hideTip();
+  });
+  window.addEventListener("pointerup", (e) => {
+    if (drag && !moved) { const el = e.target.closest?.("#scene .room"); if (el) select(el.dataset.code); }
+    drag = null; vp.classList.remove("dragging");
+  });
+  vp.addEventListener("pointerleave", () => { if (!drag) { hideTip(); hover = null; } });
+  $("zin").onclick = () => { const b = vp.getBoundingClientRect(); zoomAt(1.35, b.width / 2, b.height / 2); };
+  $("zout").onclick = () => { const b = vp.getBoundingClientRect(); zoomAt(1 / 1.35, b.width / 2, b.height / 2); };
+  $("zfit").onclick = fit;
+  new ResizeObserver(() => fit()).observe(vp);
+})();
+function showTip(code, x, y) {
+  const r = byCode(code), st = compute().res.get(code), t = $("tip");
+  t.innerHTML = `<b>${r.zone ? "" : r.code + " · "}${esc(r.label)}</b><div style="opacity:.75">${r.m2 ? fmt(r.m2) + " m²" + (r.m2est ? " (medidos en el plano)" : "") : "sin m²"} · ${MODES[r.mode].t}</div>
+    ${st.s == null ? `<div style="margin-top:6px;opacity:.8">${st.pending ? "Faltan las horas" : "No computa"}</div>` : `<div style="margin-top:7px">${barHtml(st.s)}</div><div style="margin-top:5px">${pct(st.s)} concertado · ${pct(1 - st.s)} privado</div>`}`;
+  t.style.display = "block";
+  const w = t.offsetWidth, h = t.offsetHeight;
+  t.style.left = Math.min(innerWidth - w - 10, x + 16) + "px"; t.style.top = Math.min(innerHeight - h - 10, y + 16) + "px";
+}
+function hideTip() { $("tip").style.display = "none"; }
+
+/* ================= render ================= */
+function renderAll(rebuild = false) { const c = compute(); renderKpis(c); if (rebuild) { buildWorld(); fit(); } else paintState(); renderTable(c); renderPanel(c); }
+function renderLive() { const c = compute(); renderKpis(c); paintState(); renderTable(c); renderResult(c); }
+
+function renderKpis({tot}) {
+  const s = tot.m2 ? tot.c / tot.m2 : 0;
+  $("kpis").innerHTML = `
+    <div class="kpi"><div class="donut">${donut(s)}<div><div class="big">${fmt(s * 100, 1)} %</div><div class="lbl">concertado</div></div></div></div>
+    <div class="kpi"><div class="lbl"><i class="dot" style="background:var(--c)"></i>m² concertado</div><div class="val num">${fmt(tot.c)}</div></div>
+    <div class="kpi"><div class="lbl"><i class="dot" style="background:var(--p)"></i>m² privado</div><div class="val num">${fmt(tot.p)}<small>${fmt((1 - s) * 100, 1)} %</small></div></div>
+    <div class="kpi"><div class="lbl">m² que computan</div><div class="val num">${fmt(tot.m2)}</div></div>
+    <div class="kpi ${tot.pending ? "warn" : ""}"><div class="lbl">Sin horas</div><div class="val num">${tot.pending}</div></div>`;
+}
+function renderFloors() {
+  const tabs = [["0", "Planta baja"], ["1", "Planta 1"], ["2", "Planta 2"], ["all", "Edificio completo"]];
+  $("floors").innerHTML = tabs.map(([v, t]) => `<button role="tab" data-f="${v}" aria-selected="${floor === v}">${t}</button>`).join("");
+  document.querySelectorAll("#viewSeg button").forEach(b => { b.setAttribute("aria-pressed", String(b.dataset.v === (is3d() ? "3d" : "2d"))); b.disabled = floor === "all" && b.dataset.v === "2d"; });
+}
+const modeTag = (r) => `<span class="tag t-${r.mode}">${MODES[r.mode].t}</span>`;
+function renderTable({res}) {
+  const rooms = state.rooms.filter(r => (floor === "all" || r.planta === Number(floor)) && matches(r))
+    .sort((a, b) => a.planta - b.planta || (a.zone ? 1 : 0) - (b.zone ? 1 : 0) || a.code.localeCompare(b.code));
+  $("tableTitle").textContent = floor === "all" ? "Todas las aulas y zonas" : "Aulas y zonas · " + PLANTAS[Number(floor)];
+  $("tableCount").textContent = rooms.length;
+  $("tbody").innerHTML = rooms.map(r => {
+    const x = res.get(r.code);
+    return `<tr class="row${sel === r.code ? " sel" : ""}" data-code="${r.code}" tabindex="0">
+      <td class="code">${r.zone ? "—" : r.code}</td>
+      <td>${esc(r.label)}${r.est ? '<div class="sub">aula deducida del plano</div>' : ""}${r.m2est ? '<div class="sub">m² medidos en el plano</div>' : ""}</td>
+      <td class="r num">${r.m2 ? fmt(r.m2) : "—"}</td>
+      <td>${modeTag(r)}</td>
+      <td>${x.s == null ? (x.pending ? '<span class="warnc">Faltan horas</span>' : '<span class="sub">—</span>') : `<div class="pctcell">${barHtml(x.s)}<span class="num">${pct(x.s)}</span></div>`}</td>
+      <td class="r num">${x.s == null ? "—" : fmt(x.c)}</td>
+      <td class="r num">${x.s == null ? "—" : fmt(x.p)}</td></tr>`;
+  }).join("");
+}
+
+/* ---------- side panel ---------- */
+function renderPanel(c) {
+  const el = $("panel"), r = sel && byCode(sel);
+  if (!r) { el.innerHTML = summaryPanel(c); return; }
+  el.innerHTML = `
+    <div class="p-head">
+      <div class="p-eyebrow">${r.zone ? '<span class="codechip">Zona</span>' : `<span class="codechip">${r.code}</span>`}<span>${PLANTAS[r.planta]}</span><button class="close" id="closeSel" title="Cerrar (Esc)" aria-label="Cerrar">×</button></div>
+      <h2>${esc(r.label)}</h2>
+      ${r.name && norm(r.name) !== norm(r.label) ? `<p>En Alexia: ${esc(r.name)}</p>` : ""}
+    </div>
+    <div class="p-sec" id="pv">${previewSvg(r)}</div>
+    ${r.est ? `<div class="p-sec" style="padding-top:0;border:0"><p class="note">El aula de este código está deducida del plano: compruébala.</p></div>` : ""}
+    <div class="p-sec"><h3>Reparto</h3><div id="result"></div></div>
+    <div class="p-sec"><h3>Cómo se reparte</h3>
+      <div class="modes">${Object.entries(MODES).map(([k, m]) => `<button class="mode" data-mode="${k}" aria-pressed="${r.mode === k}"><span class="ic">${ICONS[k]}</span><span><b>${m.t}</b><span>${m.d}</span></span></button>`).join("")}</div>
+    </div>
+    <div class="p-sec" id="modeBody">${modeBody(r, c)}</div>
+    <div class="p-sec"><div class="field"><label for="m2">Superficie (m²)${r.m2est ? " · medida en el plano" : ""}</label><input class="in num" id="m2" type="number" min="0" step="0.01" value="${r.m2 || ""}"></div></div>
+    <div class="p-sec" style="border:0"><div class="field"><label for="notes">Notas</label><textarea class="in" id="notes" placeholder="Para el contable o para recordar algo">${esc(r.note || "")}</textarea></div></div>`;
+  renderResult(c);
+}
+function modeBody(r, c) {
+  if (r.mode === "horas") {
+    return `<h3>Grupos que la usan · horas a la semana</h3>
+      ${(r.uses || []).length ? `<div class="usehead"><span>Grupo</span><span>Régimen</span><span>Horas</span><span></span></div>` : ""}
+      <div class="uses">${(r.uses || []).map((u, i) => `
+        <div class="use" data-i="${i}">
+          <input class="in ug" list="groupsList" value="${esc(u.g)}" aria-label="Grupo" placeholder="Escribe el grupo">
+          <select class="in ur ${u.r}" aria-label="Régimen"><option value="C"${u.r === "C" ? " selected" : ""}>Concertado</option><option value="P"${u.r === "P" ? " selected" : ""}>Privado</option></select>
+          <input class="in uh num" type="number" min="0" step="0.5" value="${u.h}" aria-label="Horas a la semana">
+          <button class="x" title="Quitar" aria-label="Quitar">×</button>
+        </div>`).join("") || `<p class="help">Ningún grupo todavía.</p>`}</div>
+      <button class="add" id="addUse">+ Añadir grupo</button>`;
+  }
+  if (r.mode === "fijo") {
+    return `<h3>Parte concertada</h3>
+      <div class="range"><input type="range" id="pctR" min="0" max="100" step="1" value="${r.pct}"><input class="in num" id="pctN" type="number" min="0" max="100" step="0.1" value="${r.pct}" aria-label="Porcentaje concertado"><span>%</span></div>
+      <p class="help" style="margin-top:12px">Para Presidencia, Conserjería, despachos y zonas de uso mixto: el porcentaje que fije dirección o el contable.</p>`;
+  }
+  if (r.mode === "prorrata") return `<p class="help">Se reparte <b>igual que el resto del colegio</b>: ahora ${pct(c.tot.ratio)} concertado. Cambia solo al asignar horas en las aulas.</p><p class="help">Si en esta zona el reparto es otro, elige <b>Porcentaje fijo</b>.</p>`;
+  return `<p class="help">No entra en el cálculo: ni en el total de m² ni en los porcentajes.</p>`;
+}
+function renderResult(c) {
+  const el = $("result"); if (!el || !sel) return;
+  const r = byCode(sel), x = c.res.get(sel);
+  const pv0 = $("pv"); if (pv0) pv0.innerHTML = previewSvg(r);
+  if (r.mode === "excluir") { el.innerHTML = `<p class="help">No computa.</p>`; return; }
+  if (x.s == null) { el.innerHTML = `<p class="note">Añade al menos un grupo con horas para calcular el reparto.</p>`; return; }
+  let extra = "";
+  if (r.mode === "horas") { const h = hoursOf(r); extra = `<p class="help" style="margin-top:10px">${fmt(h.c, 1)} h concertadas y ${fmt(h.p, 1)} h privadas a la semana</p>`; }
+  el.innerHTML = `${barHtml(x.s, "bigbar")}<div class="split">
+    <div class="res c"><b class="num">${fmt(x.c)} m²</b><span>Concertado · ${pct(x.s)}</span></div>
+    <div class="res p"><b class="num">${fmt(x.p)} m²</b><span>Privado · ${pct(1 - x.s)}</span></div></div>${extra}`;
+  const pv = $("pv"); if (pv) pv.innerHTML = previewSvg(r);
+}
+function summaryPanel({tot}) {
+  const s = tot.m2 ? tot.c / tot.m2 : 0;
+  const rows = tot.byFloor.map((f, i) => `<tr><td>${PLANTAS[i]}<div style="margin-top:6px">${barHtml(f.m2 ? f.c / f.m2 : null)}</div></td><td class="r num">${fmt(f.m2)}</td><td class="r num" style="color:var(--c-ink)">${fmt(f.c)}</td><td class="r num" style="color:var(--p-ink)">${fmt(f.p)}</td></tr>`).join("");
+  const n = (m) => state.rooms.filter(r => r.mode === m).length;
+  return `<div class="p-head"><div class="p-eyebrow">Resumen del colegio</div><h2>Reparto de superficie</h2><p>Pulsa un aula o una zona del plano para asignar su uso.</p></div>
+    <div class="p-sec"><div class="bigdonut">${donut(s, 40, 14)}<div><div style="font-size:30px;font-weight:700;letter-spacing:-.02em">${fmt(s * 100, 1)} %</div><div class="sub">de los m² son concertados</div><div style="margin-top:8px;font-size:13px">${fmt(tot.c)} m² de ${fmt(tot.m2)} m²</div></div></div></div>
+    <div class="p-sec"><table class="fs"><thead><tr><th style="text-align:left">Planta</th><th class="r">m²</th><th class="r">Concert.</th><th class="r">Privado</th></tr></thead>
+      <tbody>${rows}<tr><td>Total</td><td class="r num">${fmt(tot.m2)}</td><td class="r num">${fmt(tot.c)}</td><td class="r num">${fmt(tot.p)}</td></tr></tbody></table></div>
+    <div class="p-sec method" style="border:0">
+      <h3>Cómo se calcula</h3>
+      <p><b>Por horas (${n("horas")}):</b> los m² de cada aula se reparten según las horas semanales de los grupos concertados y privados que la usan.</p>
+      <p><b>Porcentaje fijo (${n("fijo")}):</b> el centro decide la parte concertada (despachos, Presidencia, Conserjería…).</p>
+      <p><b>Zona común (${n("prorrata")}):</b> piscina, pabellón, comedor, patios, biblioteca… se reparten como el total (${pct(tot.ratio)} concertado).</p>
+      <p><b>No computa (${n("excluir")}):</b> fuera del cálculo.</p>
+      <p class="sub">Cada cambio se guarda solo, al momento, en la base de datos: cualquiera que abra el enlace ve lo mismo.</p>
+    </div>`;
+}
+
+/* ================= events ================= */
+function select(code) { sel = code; renderAll(); if (code) { $("panel").scrollTop = 0; focusRoom(code); } }
+document.addEventListener("click", (e) => {
+  const row = e.target.closest("tr.row"); if (row) { const r = byCode(row.dataset.code); if (floor !== "all" && String(r.planta) !== floor) { floor = String(r.planta); renderFloors(); renderAll(true); } select(row.dataset.code); return; }
+  const tab = e.target.closest("#floors button"); if (tab) { floor = tab.dataset.f; renderFloors(); renderAll(true); return; }
+  const vb = e.target.closest("#viewSeg button"); if (vb && !vb.disabled) { view = vb.dataset.v; renderFloors(); renderAll(true); return; }
+  if (e.target.id === "closeSel") { select(null); return; }
+  const mb = e.target.closest(".mode"); if (mb && sel) { const r = byCode(sel); r.mode = mb.dataset.mode; if (r.mode === "horas" && !(r.uses || []).length) r.uses = [{g: "", r: "C", h: 30}]; persist(sel); renderAll(); return; }
+  if (e.target.id === "addUse") { const r = byCode(sel); (r.uses = r.uses || []).push({g: "", r: "C", h: 30}); persist(sel); renderAll(); const ins = document.querySelectorAll(".ug"); ins[ins.length - 1]?.focus(); return; }
+  const x = e.target.closest(".use .x"); if (x) { const r = byCode(sel); r.uses.splice(Number(x.closest(".use").dataset.i), 1); persist(sel); renderAll(); return; }
+  if (e.target.closest("#menuBtn")) { const p = $("menuPop"); p.classList.toggle("open"); $("menuBtn").setAttribute("aria-expanded", p.classList.contains("open")); return; }
+  if (!e.target.closest(".menu")) $("menuPop").classList.remove("open");
+});
+document.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches("tr.row")) { e.preventDefault(); e.target.click(); }
+  if (e.key === "Escape") { $("menuPop").classList.remove("open"); if (sel && !e.target.matches("input,select,textarea")) select(null); }
+});
+document.addEventListener("input", (e) => {
+  if (e.target.id === "search") { query = e.target.value; paintState(); renderTable(compute()); return; }
+  const r = sel && byCode(sel); if (!r) return;
+  if (e.target.id === "m2") r.m2 = Number(e.target.value) || 0;
+  else if (e.target.id === "notes") r.note = e.target.value;
+  else if (e.target.id === "pctR" || e.target.id === "pctN") { r.pct = Math.min(100, Math.max(0, Number(e.target.value) || 0)); const o = $(e.target.id === "pctR" ? "pctN" : "pctR"); if (o) o.value = r.pct; }
+  else if (e.target.closest(".use")) {
+    const row = e.target.closest(".use"), u = r.uses[Number(row.dataset.i)];
+    if (e.target.classList.contains("ug")) { u.g = e.target.value; const g = DATA.groups.find(x => x.g === u.g); if (g) { u.r = g.r; const s = row.querySelector(".ur"); s.value = g.r; s.className = "in ur " + g.r; } }
+    if (e.target.classList.contains("uh")) u.h = Number(e.target.value) || 0;
+  } else return;
+  persist(sel); renderLive();
+});
+document.addEventListener("change", (e) => {
+  if (e.target.classList?.contains("ur")) { const r = byCode(sel); r.uses[Number(e.target.closest(".use").dataset.i)].r = e.target.value; e.target.className = "in ur " + e.target.value; persist(sel); renderLive(); }
+});
+$("reset").onclick = () => { $("menuPop").classList.remove("open"); ask("Se borrarán todos los cambios, también los guardados para los demás, y volverán los datos de partida. ¿Seguir?").then(ok => { if (!ok) return; state = fresh(); save(); sel = null; renderAll(true); wipeAll(); }); };
+async function download(blob, name) {
+  try { const dl = typeof claude !== "undefined" ? await claude?.use?.("downloads") : null; if (dl) { try { await dl.save({filename: name, data: blob}); } catch (e) { if (e && e.code !== "declined") toast("No se ha podido descargar el archivo."); } return; } } catch (e) {}
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
+
+/* ================= XLSX writer (no libraries) ================= */
+const XLSX = (() => {
+  const enc = new TextEncoder();
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  const crc32 = (b) => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  function zip(files) {
+    const parts = [], central = []; let off = 0;
+    for (const [name, text] of files) {
+      const data = enc.encode(text), nm = enc.encode(name), crc = crc32(data);
+      const lh = new DataView(new ArrayBuffer(30));
+      lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
+      lh.setUint16(10, 0, true); lh.setUint16(12, 0x5A21, true); lh.setUint32(14, crc, true);
+      lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, nm.length, true); lh.setUint16(28, 0, true);
+      parts.push(new Uint8Array(lh.buffer), nm, data);
+      const ch = new DataView(new ArrayBuffer(46));
+      ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(10, 0, true);
+      ch.setUint16(12, 0, true); ch.setUint16(14, 0x5A21, true); ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true);
+      ch.setUint16(28, nm.length, true); ch.setUint32(42, off, true);
+      central.push(new Uint8Array(ch.buffer), nm);
+      off += 30 + nm.length + data.length;
+    }
+    const csize = central.reduce((a, b) => a + b.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+    end.setUint32(12, csize, true); end.setUint32(16, off, true);
+    return new Blob([...parts, ...central, new Uint8Array(end.buffer)], {type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+  }
+  const x = (s) => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c])).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "");
+  const col = (i) => { let s = ""; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+  // cell: value or {v, s} ; s: 1 header, 2 number 0.00, 3 percent, 4 bold, 5 bold number, 6 bold percent, 7 wrap text
+  function sheet(rows, widths, freeze) {
+    let xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`;
+    if (freeze) xml += `<sheetViews><sheetView workbookViewId="0"><pane ySplit="${freeze}" topLeftCell="A${freeze + 1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`;
+    if (widths) xml += `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>`;
+    xml += `<sheetData>`;
+    rows.forEach((row, ri) => {
+      xml += `<row r="${ri + 1}">`;
+      row.forEach((cell, ci) => {
+        if (cell === null || cell === undefined || cell === "") return;
+        const v = typeof cell === "object" ? cell.v : cell, s = typeof cell === "object" ? cell.s : 0;
+        const ref = col(ci) + (ri + 1), st = s ? ` s="${s}"` : "";
+        if (v === null || v === undefined || v === "") { if (s) xml += `<c r="${ref}"${st}/>`; return; }
+        if (typeof v === "number" && isFinite(v)) xml += `<c r="${ref}"${st}><v>${v}</v></c>`;
+        else xml += `<c r="${ref}"${st} t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
+      });
+      xml += `</row>`;
+    });
+    return xml + `</sheetData></worksheet>`;
+  }
+  function book(sheets) {
+    const files = [
+      ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`],
+      ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+      ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${x(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`],
+      ["xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((s, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+      ["xl/styles.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.0%"/></numFmts><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF2B5CE6"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="2" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="2" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/><xf numFmtId="164" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`],
+    ];
+    sheets.forEach((s, i) => files.push([`xl/worksheets/sheet${i + 1}.xml`, sheet(s.rows, s.widths, s.freeze)]));
+    return zip(files);
+  }
+  return {book};
+})();
+
+function buildWorkbookSheets() {
+  const {res, tot} = compute();
+  const H = (t) => ({v: t, s: 1}), N = (v) => ({v: Math.round(v * 100) / 100, s: 2}), P = (v) => ({v: Math.round(v * 10000) / 10000, s: 3});
+  const ordered = [...state.rooms].sort((a, b) => a.planta - b.planta || a.code.localeCompare(b.code));
+  const aulas = [[H("Planta"), H("Aula"), H("Nombre en Alexia"), H("Clase / uso / zona"), H("m²"), H("Reparto"), H("Grupos y horas"), H("Horas concertado"), H("Horas privado"), H("% concertado"), H("% privado"), H("m² concertado"), H("m² privado"), H("Notas")]];
+  for (const r of ordered) {
+    const x = res.get(r.code), h = hoursOf(r);
+    const grupos = r.mode === "horas" ? (r.uses || []).filter(u => u.g || u.h).map(u => `${u.g || "(sin nombre)"}: ${u.h} h ${u.r === "C" ? "concertado" : "privado"}`).join("; ") : "";
+    let rep = MODES[r.mode].t; if (r.mode === "fijo") rep += ` (${r.pct} % concertado)`; if (r.mode === "prorrata") rep += " (como el total)";
+    aulas.push([PLANTAS[r.planta], r.zone ? "Zona" : r.code, r.name, r.label, r.m2 ? N(r.m2) : "", rep, grupos,
+      r.mode === "horas" ? h.c : "", r.mode === "horas" ? h.p : "",
+      x.s == null ? "" : P(x.s), x.s == null ? "" : P(1 - x.s), x.s == null ? "" : N(x.c), x.s == null ? "" : N(x.p),
+      [r.note, r.est ? "Aula deducida del plano" : "", r.m2est ? "m² medidos en el plano" : ""].filter(Boolean).join(" · ")]);
+  }
+  aulas.push([]);
+  aulas.push([{v: "TOTAL", s: 4}, "", "", "", {v: Math.round(tot.m2 * 100) / 100, s: 5}, "", "", "", "", {v: tot.m2 ? tot.c / tot.m2 : 0, s: 6}, {v: tot.m2 ? tot.p / tot.m2 : 0, s: 6}, {v: Math.round(tot.c * 100) / 100, s: 5}, {v: Math.round(tot.p * 100) / 100, s: 5}]);
+
+  const usos = [[H("Planta"), H("Aula"), H("Clase / uso"), H("Grupo"), H("Régimen"), H("Horas a la semana")]];
+  for (const r of ordered) if (r.mode === "horas") for (const u of r.uses || []) usos.push([PLANTAS[r.planta], r.zone ? "Zona" : r.code, r.label, u.g, u.r === "C" ? "Concertado" : "Privado", Number(u.h) || 0]);
+
+  const resumen = [[H("Planta"), H("m² que computan"), H("m² concertado"), H("m² privado"), H("% concertado"), H("% privado")]];
+  tot.byFloor.forEach((f, i) => resumen.push([PLANTAS[i], N(f.m2), N(f.c), N(f.p), P(f.m2 ? f.c / f.m2 : 0), P(f.m2 ? f.p / f.m2 : 0)]));
+  resumen.push([{v: "Total", s: 4}, {v: Math.round(tot.m2 * 100) / 100, s: 5}, {v: Math.round(tot.c * 100) / 100, s: 5}, {v: Math.round(tot.p * 100) / 100, s: 5}, {v: tot.m2 ? tot.c / tot.m2 : 0, s: 6}, {v: tot.m2 ? tot.p / tot.m2 : 0, s: 6}]);
+  const count = (m) => state.rooms.filter(r => r.mode === m).length;
+  resumen.push([], [{v: "Cómo se ha calculado", s: 4}],
+    [{v: `Por horas de uso (${count("horas")} aulas): los m² de cada aula se reparten según las horas semanales de los grupos concertados y privados que la usan.`, s: 7}],
+    [{v: `Porcentaje fijo (${count("fijo")} zonas): el porcentaje concertado lo fija el centro para cada zona.`, s: 7}],
+    [{v: `Zona común (${count("prorrata")} zonas): se reparte en la misma proporción que el resto de aulas y zonas (${fmt(tot.ratio * 100, 2)} % concertado).`, s: 7}],
+    [{v: `No computa (${count("excluir")}): no entra en el total.`, s: 7}],
+    [{v: `Curso ${DATA.curso}. Generado el ${new Date().toLocaleDateString("es-ES")}.`, s: 7}]);
+
+  return [
+    {name: "Resumen", rows: resumen, widths: [16, 18, 18, 18, 14, 14], freeze: 1},
+    {name: "Aulas", rows: aulas, widths: [12, 8, 34, 34, 10, 30, 60, 12, 12, 12, 12, 14, 14, 50], freeze: 1},
+    {name: "Grupos y horas", rows: usos, widths: [12, 8, 34, 34, 14, 16], freeze: 1},
+  ];
+}
+document.getElementById("xlsx").onclick = () => download(XLSX.book(buildWorkbookSheets()), `uso-aulas-concertado-privado-${DATA.curso}.xlsx`);
+
+
+
+/* ================= shared storage (claude.ai database) ================= */
+const SB_URL = "https://qjnwdfpxwomjckftzixs.supabase.co", SB_KEY = "sb_publishable_ikMo0ZByeRjbF5_MbDF7WA_-q79VqYA", TABLE = "uso_aulas_rooms";
+let sb = null;
+const FIELDS = ["mode", "pct", "m2", "note", "uses"], timers = new Map(), remote = new Set();
+function setSync(kind, text) { const el = $("sync"); el.className = "sync " + kind; el.textContent = text; }
+function toast(msg) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 3500); }
+function ask(msg) {
+  return new Promise(res => {
+    const bg = document.createElement("div"); bg.className = "dlg-bg";
+    bg.innerHTML = `<div class="dlg" role="dialog" aria-modal="true"><p></p><div class="row"><button class="btn" data-a="0">Cancelar</button><button class="btn danger" data-a="1">Sí, borrar</button></div></div>`;
+    bg.querySelector("p").textContent = msg; document.body.appendChild(bg);
+    bg.addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (b || e.target === bg) { bg.remove(); res(b?.dataset.a === "1"); } });
+  });
+}
+const docOf = (r) => { const o = {}; for (const f of FIELDS) o[f] = r[f] === undefined ? null : JSON.parse(JSON.stringify(r[f])); return o; };
+async function writeRoom(code) {
+  const { error } = await sb.from(TABLE).upsert({ code, data: docOf(byCode(code)), updated_at: new Date().toISOString() });
+  if (error) throw error;
+  remote.add(code);
+}
+function persist(code) {
+  save(); if (!sb || !code) return;
+  setSync("busy", "Guardando…");
+  clearTimeout(timers.get(code));
+  timers.set(code, setTimeout(async () => {
+    try { await writeRoom(code); timers.delete(code); if (!timers.size) setSync("ok", "Guardado para todos"); }
+    catch (e) { timers.delete(code); setSync("err", "No se ha guardado"); toast("No se ha podido guardar el último cambio. Revisa la conexión."); }
+  }, 600));
+}
+async function pushAll() {
+  if (!sb) return; setSync("busy", "Guardando…");
+  const base = new Map(DATA.rooms.map(r => [r.code, JSON.stringify(docOf(r))]));
+  const rows = state.rooms.filter(r => base.get(r.code) !== JSON.stringify(docOf(r)) || remote.has(r.code)).map(r => ({ code: r.code, data: docOf(r), updated_at: new Date().toISOString() }));
+  const { error } = rows.length ? await sb.from(TABLE).upsert(rows) : { error: null };
+  if (error) setSync("err", "No se ha guardado"); else { rows.forEach(r => remote.add(r.code)); setSync("ok", "Guardado para todos"); }
+}
+async function wipeAll() {
+  if (!sb) return; setSync("busy", "Borrando…");
+  const { error } = await sb.from(TABLE).delete().neq("code", "");
+  if (error) setSync("err", "No se ha borrado"); else { remote.clear(); setSync("ok", "Guardado para todos"); }
+}
+function applyRow(row) {
+  const r = row && byCode(row.code); if (!r || !row.data) return false;
+  remote.add(row.code);
+  if (timers.has(row.code)) return false; // our own edit is on its way
+  let changed = false;
+  for (const f of FIELDS) { const v = row.data[f]; if (v === undefined || v === null) continue; if (JSON.stringify(r[f]) !== JSON.stringify(v)) { r[f] = JSON.parse(JSON.stringify(v)); changed = true; } }
+  return changed;
+}
+function refreshAfterRemote() {
+  save();
+  const c = compute(); renderKpis(c); paintState(); renderTable(c);
+  if (!$("panel").contains(document.activeElement)) renderPanel(c);
+}
+async function loadAll() {
+  const { data, error } = await sb.from(TABLE).select("code,data");
+  if (error) throw error;
+  state = fresh(); remote.clear();
+  for (const row of data) applyRow(row);
+  refreshAfterRemote(); setSync("ok", "Guardado para todos");
+}
+async function connect() {
+  if (!window.supabase || !window.supabase.createClient) { setSync("err", "Sin conexión: se guarda solo en este navegador"); return; }
+  setSync("busy", "Conectando…");
+  try {
+    sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: false } });
+    await loadAll();
+    sb.channel("uso-aulas").on("postgres_changes", { event: "*", schema: "public", table: TABLE }, (p) => {
+      if (p.eventType === "DELETE") { const code = p.old && p.old.code; if (code && !timers.has(code)) { const base = DATA.rooms.find(x => x.code === code), r = byCode(code); if (base && r) { for (const f of FIELDS) r[f] = JSON.parse(JSON.stringify(base[f] ?? null)); remote.delete(code); refreshAfterRemote(); } } return; }
+      if (applyRow(p.new)) refreshAfterRemote();
+    }).subscribe();
+    // safety net: re-read every 30 s and when the tab comes back
+    setInterval(() => { if (!timers.size) loadAll().catch(() => {}); }, 30000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && !timers.size) loadAll().catch(() => {}); });
+  } catch (e) { sb = null; setSync("err", "Sin conexión: se guarda solo en este navegador"); }
+}
+
+/* ================= init ================= */
+$("curso").textContent = DATA.curso;
+$("groupsList").innerHTML = DATA.groups.map(g => `<option value="${esc(g.g)}">${g.r === "C" ? "Concertado" : "Privado"}${g.n ? " · " + g.n + " alumnos" : ""}</option>`).join("");
+renderFloors(); renderAll(true);
+connect();
+</script>
+</body>
+</html>
